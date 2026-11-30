@@ -1,6 +1,6 @@
 // Chat panel: message list, streaming render, sources and citations, stop, chat history.
 import { api, streamChat } from "./api.js";
-import { el, errorMessage, toast } from "./ui.js";
+import { copyText, el, errorMessage, toast } from "./ui.js";
 
 const els = {
   messages: document.getElementById("messages"),
@@ -10,6 +10,8 @@ const els = {
   stop: document.getElementById("stop"),
   chats: document.getElementById("chats"),
   newChat: document.getElementById("new-chat"),
+  chatSearch: document.getElementById("chat-search"),
+  chatsEmpty: document.getElementById("chats-empty"),
 };
 
 const state = {
@@ -65,6 +67,39 @@ function withCitationLinks(text) {
 function renderMarkdown(text) {
   const html = window.marked.parse(withCitationLinks(text), { gfm: true, breaks: true });
   return window.DOMPurify.sanitize(html, { ADD_ATTR: ["target"] });
+}
+
+// A copy button that flips to "Copied" (or "Copy failed") for a moment after it is clicked.
+function copyButton(label, getText) {
+  const btn = el("button", { class: "btn copy-btn", type: "button", text: label });
+  let timer = 0;
+  btn.addEventListener("click", async () => {
+    const ok = await copyText(getText());
+    clearTimeout(timer);
+    btn.textContent = ok ? "Copied" : "Copy failed";
+    btn.classList.toggle("copied", ok);
+    btn.classList.toggle("failed", !ok);
+    timer = setTimeout(() => {
+      btn.textContent = label;
+      btn.classList.remove("copied", "failed");
+    }, 1600);
+  });
+  return btn;
+}
+
+// Copy and Copy-answer actions under a finished answer. The answer is copied as the Markdown it was written in.
+function actionBar(markdown) {
+  return el("div", { class: "msg-actions" }, copyButton("Copy answer", () => markdown));
+}
+
+// Wrap each code block in a container that carries its own Copy button.
+function decorateCode(body) {
+  for (const pre of body.querySelectorAll("pre")) {
+    if (pre.parentElement && pre.parentElement.classList.contains("code-wrap")) continue;
+    const wrap = el("div", { class: "code-wrap" });
+    pre.replaceWith(wrap);
+    wrap.append(pre, copyButton("Copy", () => pre.textContent));
+  }
 }
 
 function sourcesBlock(sources, msgId) {
@@ -198,7 +233,9 @@ function onMessagesClick(event) {
 // ---- chat history ----------------------------------------------------------
 
 export async function refreshChatList() {
-  const chats = await api("/chats");
+  const q = els.chatSearch.value.trim();
+  const chats = await api(`/chats/search?q=${encodeURIComponent(q)}`);
+  els.chatsEmpty.hidden = chats.length > 0 || !q;
   els.chats.replaceChildren(...chats.map((c) =>
     el("li", {
       class: `clickable${c.id === state.chatId ? " active" : ""}`,
@@ -249,8 +286,9 @@ export async function openChat(chatId) {
       const a = assistantShell(m.id);
       a.status.remove();
       setBubbleMarkdown(a, m.content);
+      decorateCode(a.body);
       appendSources(a.node, m.sources, m.id);
-      if (m.status === "complete") a.node.append(feedbackBar(m.id, m.feedback));
+      if (m.status === "complete") a.node.append(actionBar(m.content), feedbackBar(m.id, m.feedback));
       box.append(a.node);
     }
   }
@@ -318,14 +356,17 @@ async function send(text) {
     fail(active, errorMessage(err));
   } finally {
     if (frame) { cancelAnimationFrame(frame); frame = 0; }
-    if (!active.failed) setBubbleMarkdown(parts, active.buf);
+    if (!active.failed) {
+      setBubbleMarkdown(parts, active.buf);
+      decorateCode(parts.body);
+    }
     parts.status.remove();
     if (!active.failed && active.buf === "") {
       parts.body.append(el("div", { class: "status-line", text: "No answer." }));
     }
     appendSources(parts.node, active.sources, active.assistantId);
     if (!active.failed && active.assistantId && active.buf !== "") {
-      parts.node.append(feedbackBar(active.assistantId, null));
+      parts.node.append(actionBar(active.buf), feedbackBar(active.assistantId, null));
     }
     state.active = null;
     updateComposer();
@@ -371,6 +412,11 @@ export function initChat() {
   els.input.addEventListener("input", autosize);
   els.stop.addEventListener("click", stop);
   els.newChat.addEventListener("click", newChat);
+  let searchTimer = 0;
+  els.chatSearch.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => refreshChatList().catch(() => {}), 200);
+  });
   updateComposer();
   refreshChatList().catch(() => {});
 }

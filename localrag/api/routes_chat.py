@@ -7,7 +7,7 @@ import threading
 import time
 from typing import Any
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
@@ -221,6 +221,27 @@ def list_chats(request: Request) -> list[dict[str, Any]]:
     rows = db.connect(request.app.state.settings.db_path).execute(
         "SELECT c.id, c.title, c.updated_at, (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id) "
         "AS message_count FROM chats c ORDER BY c.updated_at DESC"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+@router.get("/chats/search")
+def search_chats(request: Request, q: str = Query(default="", max_length=200)) -> list[dict[str, Any]]:
+    """Chats whose title or any message contains `q` (case-insensitive, literal match)."""
+    term = q.strip()
+    if not term:
+        return list_chats(request)
+    pattern = f"%{_like_escape(term)}%"
+    rows = db.connect(request.app.state.settings.db_path).execute(
+        "SELECT c.id, c.title, c.updated_at, (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id) "
+        "AS message_count FROM chats c WHERE c.title LIKE ? ESCAPE '\\' OR EXISTS ("
+        "SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.content LIKE ? ESCAPE '\\') "
+        "ORDER BY c.updated_at DESC LIMIT 100",
+        (pattern, pattern),
     ).fetchall()
     return [dict(r) for r in rows]
 

@@ -25,6 +25,26 @@ export function toast(message, { ms = 3500 } = {}) {
   toastTimer = setTimeout(() => { node.hidden = true; }, ms);
 }
 
+// Copy text to the clipboard. Resolves true on success. Falls back to execCommand when the async API is unavailable.
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
 export function errorMessage(err) {
   if (err && err.message) return err.message;
   return "Something went wrong.";

@@ -9,12 +9,43 @@
 </head>
 <body>
   <div class="app">
-    <aside class="sidebar">
+    <!-- Left: chat history and search -->
+    <aside class="pane pane-left">
       <header class="brand">
         <span class="logo">LocalRAG</span>
-        <span id="model-pill" class="pill pill-muted">connecting…</span>
+        <button id="new-chat" class="btn btn-small" type="button">New chat</button>
       </header>
+      <div class="search-box">
+        <input id="chat-search" type="search" placeholder="Search chats…" aria-label="Search chats" autocomplete="off">
+      </div>
+      <ul id="chats" class="list chat-list"></ul>
+      <p id="chats-empty" class="empty-note" hidden>No chats match.</p>
+    </aside>
 
+    <!-- Centre: conversation and composer -->
+    <main class="main">
+      <div id="messages" class="messages" aria-live="polite">
+        <div class="welcome">
+          <h1>Ask your documents</h1>
+          <p>Answers come from the sources you add, stay on this machine, and cite where they came from.</p>
+        </div>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="composer-toolbar">
+          <span id="model-pill" class="pill pill-muted">connecting…</span>
+          <select id="model-select" class="model-select" aria-label="Local model" title="Choose the local model"></select>
+        </div>
+        <form id="composer" class="composer" autocomplete="off">
+          <textarea id="input" rows="1" placeholder="Ask a question about your sources…" aria-label="Message"></textarea>
+          <button id="send" type="submit" class="btn btn-primary">Send</button>
+          <button id="stop" type="button" class="btn btn-danger" hidden>Stop</button>
+        </form>
+      </div>
+    </main>
+
+    <!-- Right: sources, training, token usage -->
+    <aside class="pane pane-right">
       <section class="panel">
         <div class="panel-head"><h2>Sources</h2></div>
         <div class="add-source-buttons">
@@ -45,7 +76,7 @@
         <ul id="adapters" class="list"></ul>
       </section>
 
-      <details id="usage" class="panel usage-panel">
+      <details id="usage" class="panel usage-panel" open>
         <summary class="panel-head"><h2>Token usage</h2>
           <select id="usage-days" class="usage-select" aria-label="Window">
             <option value="1">24 h</option><option value="7" selected>7 days</option><option value="30">30 days</option>
@@ -53,33 +84,7 @@
         </summary>
         <div id="usage-body" class="usage-body"></div>
       </details>
-
-      <section class="panel panel-grow">
-        <div class="panel-head">
-          <h2>Chats</h2>
-          <button id="new-chat" class="btn btn-ghost" type="button">New chat</button>
-        </div>
-        <ul id="chats" class="list"></ul>
-      </section>
     </aside>
-
-    <main class="main">
-      <header class="chat-header">
-        <select id="model-select" class="model-select" aria-label="Local model" title="Choose the local model"></select>
-      </header>
-      <div id="messages" class="messages" aria-live="polite">
-        <div class="welcome">
-          <h1>Ask your documents</h1>
-          <p>Answers come from the sources you add, stay on this machine, and cite where they came from.</p>
-        </div>
-      </div>
-
-      <form id="composer" class="composer" autocomplete="off">
-        <textarea id="input" rows="1" placeholder="Ask a question about your sources…" aria-label="Message"></textarea>
-        <button id="send" type="submit" class="btn btn-primary">Send</button>
-        <button id="stop" type="button" class="btn btn-danger" hidden>Stop</button>
-      </form>
-    </main>
   </div>
 
   <div id="toast" class="toast" role="status" hidden></div>

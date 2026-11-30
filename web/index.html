@@ -44,45 +44,52 @@
       </div>
     </main>
 
-    <!-- Right: sources, training, token usage -->
+    <!-- Right: sources, training, token usage. Each section is a collapsible card. -->
     <aside class="pane pane-right">
-      <section class="panel">
-        <div class="panel-head"><h2>Sources</h2></div>
-        <div class="add-source-buttons">
-          <button id="pick-folder" class="btn btn-primary" type="button">Choose folder…</button>
-          <button id="pick-file" class="btn" type="button">Choose file…</button>
+      <details class="card" data-card="sources" open>
+        <summary><h2>Sources</h2></summary>
+        <div class="card-body">
+          <div class="add-source-buttons">
+            <button id="pick-folder" class="btn btn-primary" type="button">Choose folder…</button>
+            <button id="pick-file" class="btn" type="button">Choose file…</button>
+          </div>
+          <form id="add-source" class="add-source" autocomplete="off">
+            <input id="source-path" type="text" placeholder="or paste a path" aria-label="Path to index">
+            <button type="submit" class="btn">Add</button>
+          </form>
+          <div id="job-status" class="job-status" hidden><span id="job-text"></span>
+            <button id="job-pause" class="btn btn-small" type="button" hidden>Pause</button></div>
+          <ul id="sources" class="list"></ul>
+          <p id="sources-empty" class="empty-note" hidden>No sources yet. Add a folder to index it.</p>
+          <details id="corrections" class="sources-note" hidden>
+            <summary>User corrections: <span id="corrections-count">0</span> (read-only)</summary>
+            <ul id="corrections-list" class="list"></ul>
+          </details>
         </div>
-        <form id="add-source" class="add-source" autocomplete="off">
-          <input id="source-path" type="text" placeholder="or paste a path" aria-label="Path to index">
-          <button type="submit" class="btn">Add</button>
-        </form>
-        <div id="job-status" class="job-status" hidden><span id="job-text"></span>
-          <button id="job-pause" class="btn btn-small" type="button" hidden>Pause</button></div>
-        <ul id="sources" class="list"></ul>
-        <p id="sources-empty" class="empty-note" hidden>No sources yet. Add a folder to index it.</p>
-        <details id="corrections" class="sources-note" hidden>
-          <summary>User corrections: <span id="corrections-count">0</span> (read-only)</summary>
-          <ul id="corrections-list" class="list"></ul>
-        </details>
-      </section>
+      </details>
 
-      <section class="panel">
-        <div class="panel-head"><h2>Training</h2></div>
-        <div id="train-summary" class="job-status" hidden></div>
-        <div class="row-actions">
-          <button id="train-btn" class="btn btn-small btn-primary" type="button">Train adapter</button>
-          <button id="train-cancel" class="btn btn-small" type="button" hidden>Cancel</button>
+      <details class="card" data-card="training" open>
+        <summary><h2>Training</h2></summary>
+        <div class="card-body">
+          <div id="train-summary" class="job-status" hidden></div>
+          <div class="row-actions">
+            <button id="train-btn" class="btn btn-small btn-primary" type="button">Train adapter</button>
+            <button id="train-cancel" class="btn btn-small" type="button" hidden>Cancel</button>
+          </div>
+          <ul id="adapters" class="list"></ul>
         </div>
-        <ul id="adapters" class="list"></ul>
-      </section>
+      </details>
 
-      <details id="usage" class="panel usage-panel" open>
-        <summary class="panel-head"><h2>Token usage</h2>
-          <select id="usage-days" class="usage-select" aria-label="Window">
-            <option value="1">24 h</option><option value="7" selected>7 days</option><option value="30">30 days</option>
-          </select>
-        </summary>
-        <div id="usage-body" class="usage-body"></div>
+      <details id="usage" class="card" data-card="usage" open>
+        <summary><h2>Token usage</h2></summary>
+        <div class="card-body">
+          <label class="usage-window">Window
+            <select id="usage-days" class="usage-select">
+              <option value="1">24 h</option><option value="7" selected>7 days</option><option value="30">30 days</option>
+            </select>
+          </label>
+          <div id="usage-body" class="usage-body"></div>
+        </div>
       </details>
     </aside>
   </div>

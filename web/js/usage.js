@@ -77,5 +77,6 @@ export function initUsage() {
   panel.addEventListener("toggle", () => refreshUsage());
   windowSel.addEventListener("change", () => refreshUsage());
   setInterval(refreshUsage, 30000);
+  refreshUsage();  // the section may already be open from the saved state
 }
 

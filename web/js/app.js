@@ -77,8 +77,23 @@ async function pollHealth() {
   setTimeout(pollHealth, delay);
 }
 
+// Right-pane sections remember whether they were open.
+function initCards() {
+  for (const card of document.querySelectorAll("details.card[data-card]")) {
+    const key = `lrag.card.${card.dataset.card}`;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved !== null) card.open = saved === "1";
+      card.addEventListener("toggle", () => localStorage.setItem(key, card.open ? "1" : "0"));
+    } catch (_) {
+      // storage unavailable (private mode): keep the default state
+    }
+  }
+}
+
 function boot() {
   initToken();
+  initCards();
   initSources();
   initChat();
   initTraining();

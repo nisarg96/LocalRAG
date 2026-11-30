@@ -1,5 +1,5 @@
 """Formats that need macOS helpers: legacy Word/RTF/ODT (textutil) and HEIC images (sips -> PNG).
-Both helpers need a file on disk, so the bytes are written to a temporary file under data/tmp and removed."""
+Both helpers need a file on disk, so the bytes are written to a system temporary file, which the caller removes."""
 from __future__ import annotations
 
 import os
@@ -10,12 +10,9 @@ from pathlib import Path
 from localrag.ingest.loaders import LoadOptions, LoadSkip, Segment
 from localrag.ingest.loaders.ocr import ocr_bytes
 
-TMP_DIR = Path(__file__).resolve().parents[3] / "data" / "tmp"
-
 
 def _tmp_file(data: bytes, suffix: str) -> Path:
-    TMP_DIR.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=TMP_DIR, suffix=suffix)
+    fd, name = tempfile.mkstemp(suffix=suffix)
     with os.fdopen(fd, "wb") as fh:
         fh.write(data)
     return Path(name)

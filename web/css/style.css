@@ -88,6 +88,17 @@ button, input, textarea { font: inherit; color: inherit; }
 .list .clickable { cursor: pointer; }
 .empty-note { color: var(--muted); font-size: 13px; margin: 2px; }
 .job-status { font-size: 13px; color: var(--muted); padding: 6px 8px; border-radius: 8px; background: var(--panel); }
+.job-actions { display: flex; gap: 6px; margin-top: 6px; }
+
+/* Indexing progress across the top of the window */
+.top-progress { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 1000; pointer-events: none; background: transparent; overflow: hidden; }
+.top-progress-fill { height: 100%; width: 0; background: var(--accent); transition: width 300ms linear; }
+.top-progress.indeterminate .top-progress-fill { width: 30%; transition: none; animation: sweep 1.2s ease-in-out infinite; }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
+@media (prefers-reduced-motion: reduce) {
+  .top-progress-fill { transition: none; }
+  .top-progress.indeterminate .top-progress-fill { animation: none; width: 100%; opacity: 0.5; }
+}
 
 /* Pills and buttons */
 .pill { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }

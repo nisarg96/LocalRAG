@@ -10,6 +10,9 @@ const els = {
   job: document.getElementById("job-status"),
   jobText: document.getElementById("job-text"),
   jobPause: document.getElementById("job-pause"),
+  jobCancel: document.getElementById("job-cancel"),
+  topProgress: document.getElementById("top-progress"),
+  topFill: document.getElementById("top-progress-fill"),
 };
 
 let pollTimer = 0;
@@ -102,7 +105,26 @@ function progressText(p) {
   if (p.phase === "pruning") return `Finishing: ${p.total} files checked`;
   const state = p.state === "paused" ? "Paused" : p.state === "waiting_for_chat" ? "Waiting for chat" : "Indexing";
   const counts = p.unchanged ? ` (${p.indexed} new or changed, ${p.unchanged} unchanged)` : "";
-  return `${state} ${p.done} of ${p.total}${counts}: ${p.current}`;
+  const pct = p.total > 0 ? Math.round((100 * p.done) / p.total) : 0;
+  return `${state} ${p.done} of ${p.total} (${pct}%)${counts}: ${p.current}`;
+}
+
+// Thin bar across the top of the window: it fills as files are done, and sweeps while the total is not known yet.
+function setTopProgress(p) {
+  els.topProgress.hidden = false;
+  if (!p || !(p.total > 0)) {
+    els.topProgress.classList.add("indeterminate");
+    return;
+  }
+  els.topProgress.classList.remove("indeterminate");
+  const pct = Math.min(100, Math.round((100 * p.done) / p.total));
+  els.topFill.style.width = `${pct}%`;
+}
+
+function clearTopProgress() {
+  els.topProgress.hidden = true;
+  els.topProgress.classList.remove("indeterminate");
+  els.topFill.style.width = "0%";
 }
 
 function showJob(job) {
@@ -110,6 +132,22 @@ function showJob(job) {
   els.jobText.textContent = progressText(p);
   els.jobPause.hidden = !p || p.phase !== "indexing";
   els.jobPause.textContent = p && p.state === "paused" ? "Resume" : "Pause";
+  els.jobCancel.hidden = false;
+  setTopProgress(p);
+}
+
+// Ask the server to stop the running job. The poll loop shows the final status once the job has stopped.
+async function cancelJob() {
+  if (trackedJobId === null) return;
+  els.jobCancel.disabled = true;
+  els.jobCancel.textContent = "Cancelling…";
+  try {
+    await api(`/jobs/${trackedJobId}/cancel`, { method: "POST" });
+  } catch (err) {
+    els.jobCancel.disabled = false;
+    els.jobCancel.textContent = "Cancel";
+    toast(errorMessage(err));
+  }
 }
 
 async function togglePause() {
@@ -134,6 +172,10 @@ export function trackJob(jobId) {
   els.job.hidden = false;
   els.jobText.textContent = "Starting indexing…";
   els.jobPause.hidden = true;
+  els.jobCancel.hidden = false;  // a queued job can be cancelled too
+  els.jobCancel.disabled = false;
+  els.jobCancel.textContent = "Cancel";
+  setTopProgress(null);
   pollTimer = setInterval(async () => {
     try {
       const job = await api(`/jobs/${jobId}`);
@@ -145,6 +187,7 @@ export function trackJob(jobId) {
       clearInterval(pollTimer);
       trackedJobId = null;
       els.job.hidden = true;
+      clearTopProgress();
       await refreshSources();
       onChanged();
       if (job.status === "succeeded") toast("Indexing finished");
@@ -154,6 +197,7 @@ export function trackJob(jobId) {
       clearInterval(pollTimer);
       trackedJobId = null;
       els.job.hidden = true;
+      clearTopProgress();
       toast(errorMessage(err));
     }
   }, 800);
@@ -177,6 +221,7 @@ async function pickAndAdd(kind, button) {
 export function initSources() {
   els.form.addEventListener("submit", addSource);
   els.jobPause.addEventListener("click", togglePause);
+  els.jobCancel.addEventListener("click", cancelJob);
   document.getElementById("pick-folder").addEventListener("click", (e) => pickAndAdd("folder", e.currentTarget));
   document.getElementById("pick-file").addEventListener("click", (e) => pickAndAdd("file", e.currentTarget));
   refreshSources().catch((err) => toast(errorMessage(err)));

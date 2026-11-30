@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
+  <div id="top-progress" class="top-progress" hidden><div id="top-progress-fill" class="top-progress-fill"></div></div>
   <div class="app">
     <!-- Left: chat history and search -->
     <aside class="pane pane-left">
@@ -65,7 +66,11 @@
             <button type="submit" class="btn">Add</button>
           </form>
           <div id="job-status" class="job-status" hidden><span id="job-text"></span>
-            <button id="job-pause" class="btn btn-small" type="button" hidden>Pause</button></div>
+            <div class="job-actions">
+              <button id="job-pause" class="btn btn-small" type="button" hidden>Pause</button>
+              <button id="job-cancel" class="btn btn-small btn-danger" type="button" hidden>Cancel</button>
+            </div>
+          </div>
           <ul id="sources" class="list"></ul>
           <p id="sources-empty" class="empty-note" hidden>No sources yet. Add a folder to index it.</p>
           <details id="corrections" class="sources-note" hidden>

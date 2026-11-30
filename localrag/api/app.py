@@ -23,6 +23,15 @@ from localrag.train.manager import TrainManager
 from localrag.rag.embedder import make_embedder
 from localrag.security import LocalOnlyMiddleware
 
+NO_CACHE = {"Cache-Control": "no-cache"}  # browsers revalidate, so an app update is never hidden by a stale copy
+
+
+class _NoCacheStaticFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers.update(NO_CACHE)
+        return response
+
 log = logging.getLogger("localrag")
 WEB_DIR = ROOT / "web"
 
@@ -108,11 +117,11 @@ def create_app(
     app.include_router(routes_web.router, prefix="/api")
 
     # Static UI. Assets under /static; /api is never served here.
-    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+    app.mount("/static", _NoCacheStaticFiles(directory=WEB_DIR), name="static")
 
     @app.get("/")
     async def index() -> FileResponse:
-        return FileResponse(WEB_DIR / "index.html")
+        return FileResponse(WEB_DIR / "index.html", headers=NO_CACHE)
 
     return app
 

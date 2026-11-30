@@ -100,9 +100,8 @@ you allow it for that question.
 on: weather, forecast, temperature, rain, news, latest, today, current, price, stock, exchange rate, score,
 who won, breaking. It never triggers when the message refers to your own material ("my files", "my documents",
 "the sources", "the document", "according to", "the attached", "this PDF", and similar). The check is
-conservative and will miss some live questions and flag some local ones. Above the message box,
-**Search the web** sets the next message to *auto* (the default, the keyword check decides), *on* (search for
-this message; permission still applies) or *off* (no search for this message).
+conservative and will miss some live questions and flag some local ones. There is no per-message switch: when a
+question needs live information, the permission dialog asks you at that point.
 
 **Permission.** Before any request is sent, the app shows a dialog with the exact search text that will be sent,
 and the reason it asked. The choices:
@@ -115,7 +114,7 @@ and the reason it asked. The choices:
 | Deny | No search. The answer uses your sources only. |
 
 The **Web access** panel in the right-hand column sets the policy: *Ask* (default), *Always allow*, or *Never*. Under
-*Never* no web request is made at all, even when **Search the web** is on for a message. **Revoke permission**
+*Never* no web request is made at all, even for a question that would otherwise ask. **Revoke permission**
 sets *Always allow* back to *Ask* and ends a session permission. Changing the policy also ends a session
 permission.
 
@@ -206,7 +205,7 @@ defaults. The server host must be loopback (`127.0.0.1` or `localhost`); other v
   sometimes answers automated clients with a challenge page) makes every search report no results or a failure.
 - Web answers use search snippets only, not full pages, so they can be incomplete or out of date.
 - The web keyword check is lexical. "The current version of our policy" asks for permission; a live question with
-  none of the keywords does not (use **Search the web: on**). Place detection for weather is also lexical: a
+  none of the keywords does not trigger the dialog, and is answered from your sources only. Place detection for weather is also lexical: a
   lower-case multi-word place ("san francisco") is cut to its first word, and "Paris weather" style questions
   only work when the place is capitalised. The dialog always shows the exact text, so you can deny a bad query.
 - The search runs before the answer starts streaming (up to 8 seconds); **Stop** is not available during it.

@@ -13,7 +13,6 @@ const els = {
   newChat: document.getElementById("new-chat"),
   chatSearch: document.getElementById("chat-search"),
   chatsEmpty: document.getElementById("chats-empty"),
-  webMode: document.getElementById("web-mode"),
 };
 
 const state = {
@@ -333,15 +332,6 @@ function webNote(web) {
   return text ? el("div", { class: "web-note", text }) : null;
 }
 
-// Per-message web choice: "" = auto, "on" = search (still asks), "off" = never. Resets after each send.
-function takeWebOptions() {
-  const mode = els.webMode.value;
-  els.webMode.value = "";
-  if (mode === "on") return { web: true };
-  if (mode === "off") return { web: false };
-  return {};
-}
-
 // ---- sending and streaming -------------------------------------------------
 
 let frame = 0;
@@ -367,7 +357,8 @@ async function send(text) {
   const active = { controller, assistantId: null, buf: "", parts, sources: [], failed: false, web: null };
   state.active = active;
   updateComposer();
-  const options = takeWebOptions();
+  // No per-message web choice: the server asks the permission dialog when a question needs live information.
+  const options = {};
   const dots = parts.status.querySelector(".dots");
 
   try {

@@ -1,0 +1,65 @@
+"""Local-only access control.
+
+- Host header must be loopback (blocks DNS rebinding).
+- /api/* requires the per-launch token in X-LocalRAG-Token (blocks other web pages;
+  a custom header forces a CORS preflight that is never approved, since no CORS is configured).
+"""
+from __future__ import annotations
+
+import hmac
+import secrets
+
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
+TOKEN_HEADER = b"x-localrag-token"
+
+
+def new_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+class LocalOnlyMiddleware:
+    def __init__(self, app: ASGIApp, token: str, port: int):
+        self.app = app
+        self.token = token
+        self.allowed_hosts = {f"{h}:{port}" for h in ALLOWED_HOSTS} | ALLOWED_HOSTS
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        headers = dict(scope.get("headers") or [])
+        host = headers.get(b"host", b"").decode("latin-1")
+        if host not in self.allowed_hosts:
+            await self._deny(scope, receive, send, "BAD_HOST")
+            return
+        path: str = scope.get("path", "")
+        if path.startswith("/api/"):
+            supplied = headers.get(TOKEN_HEADER, b"").decode("latin-1")
+            if not hmac.compare_digest(supplied, self.token):
+                await self._deny(scope, receive, send, "BAD_TOKEN")
+                return
+        await self.app(scope, receive, send)
+
+    async def _deny(self, scope: Scope, receive: Receive, send: Send, code: str) -> None:
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        resp = JSONResponse({"error": {"code": code, "message": "forbidden", "details": {}}}, status_code=403)
+        await resp(scope, receive, send)
+
+
+def is_forbidden_source(path: str, data_dir: str, project_root: str) -> str | None:
+    """Return a reason string if a path must not be indexed; None if allowed."""
+    import os
+
+    real = os.path.realpath(path)
+    if real == os.path.realpath("/"):
+        return "filesystem root cannot be a source"
+    if real == os.path.realpath(data_dir) or real.startswith(os.path.realpath(data_dir) + os.sep):
+        return "the app data directory cannot be a source"
+    if real == os.path.realpath(project_root):
+        return "the app project directory cannot be a source"
+    return None

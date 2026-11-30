@@ -1,0 +1,13 @@
+.venv/
+data/
+__pycache__/
+*.pyc
+.pytest_cache/
+config.local.yaml
+.DS_Store
+*.log
+
+# Local code-review working files (not for the repo)
+.claude_review_checklist.md
+claude_review_notes/
+.claude/

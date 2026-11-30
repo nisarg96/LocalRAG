@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>LocalRAG</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <header class="brand">
+        <span class="logo">LocalRAG</span>
+        <span id="model-pill" class="pill pill-muted">connecting…</span>
+        <select id="model-select" class="model-select" aria-label="Local model" title="Choose the local model"></select>
+      </header>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Sources</h2></div>
+        <div class="add-source-buttons">
+          <button id="pick-folder" class="btn btn-primary" type="button">Choose folder…</button>
+          <button id="pick-file" class="btn" type="button">Choose file…</button>
+        </div>
+        <form id="add-source" class="add-source" autocomplete="off">
+          <input id="source-path" type="text" placeholder="or paste a path" aria-label="Path to index">
+          <button type="submit" class="btn">Add</button>
+        </form>
+        <div id="job-status" class="job-status" hidden></div>
+        <ul id="sources" class="list"></ul>
+        <p id="sources-empty" class="empty-note" hidden>No sources yet. Add a folder to index it.</p>
+        <details id="corrections" class="sources-note" hidden>
+          <summary>User corrections: <span id="corrections-count">0</span> (read-only)</summary>
+          <ul id="corrections-list" class="list"></ul>
+        </details>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Training</h2></div>
+        <div id="train-summary" class="job-status" hidden></div>
+        <div class="row-actions">
+          <button id="train-btn" class="btn btn-small btn-primary" type="button">Train adapter</button>
+          <button id="train-cancel" class="btn btn-small" type="button" hidden>Cancel</button>
+        </div>
+        <ul id="adapters" class="list"></ul>
+      </section>
+
+      <details id="usage" class="panel usage-panel">
+        <summary class="panel-head"><h2>Token usage</h2>
+          <select id="usage-days" class="usage-select" aria-label="Window">
+            <option value="1">24 h</option><option value="7" selected>7 days</option><option value="30">30 days</option>
+          </select>
+        </summary>
+        <div id="usage-body" class="usage-body"></div>
+      </details>
+
+      <section class="panel panel-grow">
+        <div class="panel-head">
+          <h2>Chats</h2>
+          <button id="new-chat" class="btn btn-ghost" type="button">New chat</button>
+        </div>
+        <ul id="chats" class="list"></ul>
+      </section>
+    </aside>
+
+    <main class="main">
+      <div id="messages" class="messages" aria-live="polite">
+        <div class="welcome">
+          <h1>Ask your documents</h1>
+          <p>Answers come from the sources you add, stay on this machine, and cite where they came from.</p>
+        </div>
+      </div>
+
+      <form id="composer" class="composer" autocomplete="off">
+        <textarea id="input" rows="1" placeholder="Ask a question about your sources…" aria-label="Message"></textarea>
+        <button id="send" type="submit" class="btn btn-primary">Send</button>
+        <button id="stop" type="button" class="btn btn-danger" hidden>Stop</button>
+      </form>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="/static/vendor/marked.umd.js"></script>
+  <script src="/static/vendor/purify.min.js"></script>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

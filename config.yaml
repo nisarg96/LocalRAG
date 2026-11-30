@@ -1,0 +1,80 @@
+# Committed defaults. Override in data/config.local.yaml (gitignored) or via PATCH /config.
+
+server:
+  host: 127.0.0.1          # loopback only; enforced at startup
+  port: 8765
+  open_browser: true
+
+model:
+  id: mlx-community/Qwen2.5-3B-Instruct-4bit
+  max_new_tokens: 768
+  temperature: 0.2
+  top_p: 0.9
+  unload_during_training: auto   # auto => unload when model is 7B or larger
+  cache_limit_gb: 1
+
+embedding:
+  id: BAAI/bge-small-en-v1.5
+  dim: 384
+  backend: mlx              # mlx (GPU, default) | fastembed (CPU ONNX, same vectors, slower)
+  batch_size: 32
+  query_prefix: "Represent this sentence for searching relevant passages: "
+
+ingest:
+  chunk_tokens: 400
+  overlap_tokens: 60
+  code_lines: 60
+  code_overlap: 10
+  table_rows: 25
+  max_rows_per_table: 50000
+  max_file_mb: 50
+  min_free_disk_gb: 2
+  respect_gitignore: true
+  ocr:
+    engine: vision            # vision | rapidocr | none
+    min_page_chars: 20
+  archives:
+    max_depth: 2
+    max_members: 10000
+    max_total_mb: 2048
+    max_ratio: 100
+
+retrieval:
+  top_k: 6
+  candidate_k: 30
+  rrf_k: 60
+  context_tokens: 3500
+  history_turns: 4
+
+feedback:
+  min_style_corrections: 15
+  min_user_examples: 25
+  min_valid_examples: 4
+  grounding_threshold: 0.5
+
+training:
+  profile: auto               # auto | 3b | 7b
+  profiles:
+    3b:
+      num_layers: 16
+      max_seq_length: 4096
+      rank: 8
+      scale: 20.0
+      dropout: 0.05
+      learning_rate: 2.0e-5
+      epochs: 3
+      min_iters: 50
+      max_iters: 400
+    7b:
+      num_layers: 8
+      max_seq_length: 3072
+      rank: 8
+      scale: 20.0
+      dropout: 0.05
+      learning_rate: 2.0e-5
+      epochs: 3
+      min_iters: 50
+      max_iters: 400
+  anchor_ratio_refusal: 0.2
+  anchor_ratio_self: 0.2
+  seed: 0

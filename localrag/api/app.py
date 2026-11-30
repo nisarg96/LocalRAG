@@ -1,0 +1,130 @@
+"""FastAPI application factory. Wires settings, DB, engine, embedder, security, routes, and static web UI."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from localrag import db
+from localrag.api import routes_chat, routes_feedback, routes_models, routes_pick, routes_sources, routes_train, routes_usage
+from localrag.config import ROOT, Settings
+from localrag.errors import install_handlers
+from localrag.llm.engine import FakeEngine, MlxEngine
+from localrag.offline import cache_dir_for_embedder, write_marker
+from localrag.train.manager import TrainManager
+from localrag.rag.embedder import make_embedder
+from localrag.security import LocalOnlyMiddleware
+
+log = logging.getLogger("localrag")
+WEB_DIR = ROOT / "web"
+
+
+def create_app(
+    settings: Settings,
+    token: str,
+    engine: Any | None = None,
+    embedder: Any | None = None,
+    *,
+    load_model: bool = True,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        db.migrate(settings.db_path)
+        _recover_jobs(settings)
+        if app.state.engine is None:
+            app.state.engine = MlxEngine(settings.model.id, settings.model.cache_limit_gb)
+        if app.state.embedder is None:
+            app.state.embedder = make_embedder(settings.embedding, cache_dir=str(cache_dir_for_embedder(settings.data_dir)))
+        if load_model and not isinstance(app.state.engine, FakeEngine):
+            # Keep a reference: asyncio holds tasks weakly and may collect a fire-and-forget one mid-run.
+            app.state.load_task = asyncio.create_task(_load_model(app))
+        yield
+        # Stop in-flight generations, indexing and training before the engine thread goes away.
+        for event in list(app.state.cancels.values()):
+            event.set()
+        app.state.train.shutdown()
+        app.state.engine.shutdown()
+
+    app = FastAPI(title="LocalRAG", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.settings = settings
+    app.state.token = token
+    app.state.engine = engine
+    app.state.embedder = embedder
+    app.state.cancels = {}          # "msg:<id>" / "job:<id>" -> threading.Event
+    app.state.job_progress = {}     # job_id -> latest progress dict
+    app.state.current_job_id = None  # set while an index job holds the heavy-job slot
+    app.state.index_lock = asyncio.Lock()
+    app.state.heavy = threading.Lock()   # one heavy job (index or train) at a time
+    app.state.background: set[asyncio.Task] = set()  # strong refs to fire-and-forget tasks (asyncio holds them weakly)
+    app.state.train = TrainManager(settings, app.state.heavy)
+    install_handlers(app)
+    app.add_middleware(LocalOnlyMiddleware, token=token, port=settings.server.port)
+
+    @app.get("/api/health")
+    async def health() -> dict[str, Any]:
+        st = app.state.engine.state if app.state.engine else None
+        return {
+            "status": "ok",
+            "model": {
+                "id": settings.model.id,
+                "state": st.state if st else "unloaded",
+                "error": st.error if st else None,
+                "adapter": st.adapter if st else None,
+                "peak_mem_gb": st.peak_mem_gb if st else 0.0,
+            },
+            "busy": {
+                "generation": any(k.startswith("msg:") for k in app.state.cancels),
+                "job_id": app.state.current_job_id,
+            },
+        }
+
+    @app.get("/api/config")
+    async def get_config() -> dict[str, Any]:
+        return settings.model_dump()
+
+    app.include_router(routes_sources.router, prefix="/api")
+    app.include_router(routes_chat.router, prefix="/api")
+    app.include_router(routes_feedback.router, prefix="/api")
+    app.include_router(routes_train.router, prefix="/api")
+    app.include_router(routes_usage.router, prefix="/api")
+    app.include_router(routes_pick.router, prefix="/api")
+    app.include_router(routes_models.router, prefix="/api")
+
+    # Static UI. Assets under /static; /api is never served here.
+    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+
+    @app.get("/")
+    async def index() -> FileResponse:
+        return FileResponse(WEB_DIR / "index.html")
+
+    return app
+
+
+def _recover_jobs(settings: Settings) -> None:
+    """Jobs left running by a previous process are marked interrupted."""
+    conn = db.connect(settings.db_path)
+    conn.execute("UPDATE jobs SET status='interrupted', finished_at=datetime('now') "
+                 "WHERE status IN ('queued','running')")
+    conn.execute("UPDATE sources SET state = CASE WHEN last_indexed_at IS NULL THEN 'new' ELSE 'ready' END "
+                 "WHERE state = 'indexing'")
+    conn.execute("UPDATE messages SET status='error', error='interrupted' WHERE status='streaming'")
+    conn.execute("UPDATE adapters SET status='failed', error='interrupted' WHERE status IN ('training','evaluating')")
+
+
+async def _load_model(app: FastAPI) -> None:
+    settings = app.state.settings
+    try:
+        await app.state.engine.load()
+        # Warm the embedder so its files are cached too, then record that both models are local.
+        await asyncio.to_thread(app.state.embedder.embed_query, "warmup")
+        write_marker(settings.data_dir, settings.model.id, settings.embedding.id)
+    except Exception as exc:  # noqa: BLE001 - surfaced through /api/health
+        log.exception("model load failed")
+        app.state.engine.state.state = "error"
+        app.state.engine.state.error = str(exc)[:500]

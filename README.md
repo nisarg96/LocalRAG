@@ -1,0 +1,165 @@
+# LocalRAG
+
+Chat with your own files, entirely on your Mac. The language model, the embedder, the index, and optional
+LoRA training all run locally. The browser UI talks to a FastAPI server bound to `127.0.0.1`, and nothing
+leaves the machine after the models have been downloaded once.
+
+![Chat with citations](docs/screenshots/chat-with-citations.png)
+
+Each answer cites the source chunks it came from. Click a citation to jump to the snippet.
+
+![Sidebar: sources, training and token usage](docs/screenshots/sidebar-sources-training-usage.png)
+
+## Features
+
+- **Local RAG over your files.** Add a folder or a single file. Documents are chunked, embedded and searched
+  with hybrid retrieval (vector search plus keyword search, merged by reciprocal rank fusion).
+- **Cited answers.** Every answer lists the numbered sources it used, with file name, page, line or row.
+- **Wide format support.** PDF (with OCR for scanned pages), DOCX, TXT/MD, source code, HTML, CSV/TSV, XLSX,
+  JSON/JSONL/YAML, images (PNG, JPG, TIFF, BMP, HEIC), legacy DOC/RTF/ODT, and zip/tar archives.
+- **Feedback loop.** Mark an answer Helpful or Not helpful, with an optional correction.
+- **Optional LoRA training.** Turn corrections into a small adapter for the chat model. Each adapter passes
+  quality checks before it can be activated (see [Training](#training)).
+- **Token usage panel.** Real token counts for chat, training and probe runs, with per-day charts and
+  chat efficiency figures.
+- **Model choice.** Pick a curated MLX model from the sidebar, or any MLX model already in your Hugging Face cache.
+
+## Requirements
+
+- Apple Silicon Mac, 16 GB RAM recommended for the default 3B model.
+- macOS for OCR (Apple Vision), HEIC conversion and legacy document conversion (`textutil`, `sips`).
+- Python 3.12. The project pins its environment with [uv](https://docs.astral.sh/uv/), which `run.py` installs if missing.
+- About 2 GB of disk for the default model and about 130 MB for the embedder.
+
+## Quick start
+
+```bash
+git clone https://github.com/nisarg96/LocalRAG.git
+cd LocalRAG
+./run.py                 # or: python3 run.py
+```
+
+The browser opens at `http://127.0.0.1:<port>/#t=<token>`. Use `./run.py --no-browser` to skip opening it,
+and `--port N` to choose a port (the next free one is used if N is taken).
+
+On the first start the model (about 2 GB) and the embedder (about 130 MB) are downloaded. When both have loaded
+once, `data/models_ready.json` is written and later starts set `HF_HUB_OFFLINE=1`, so no network access is made.
+
+## Adding sources
+
+Use **Choose folder…** or **Choose file…** in the sidebar, or paste a path and press **Add**.
+
+- Hidden files and dependency folders (`node_modules`, `.git`, `.venv`, `build`, and similar) are skipped.
+- `.gitignore` in the source root is respected.
+- Zip and tar archives are indexed member by member. Archives inside archives are expanded one level.
+- Each source can be **Reindexed** or **Removed**. Removing a source never deletes files on disk.
+- Changes to files are picked up on reindex. Unchanged files are skipped.
+
+## Feedback and training
+
+- Under each answer: **Helpful**, or **Not helpful** with an optional correction. **Clear** removes feedback.
+- A correction is classified by grounding: the share of its content words found in the sources the model saw.
+  - `style` (grounded, score ≥ 0.5): used to train the adapter. It teaches phrasing and grounding.
+  - `knowledge` (not in the sources): indexed as a retrieval document under the built-in source
+    **User corrections**. It is never trained on, so facts come from retrieval, not from the weights.
+  - `unknown` (fewer than 5 content words left after removing the question's words): saved, not trained.
+- Thumbs-up answers are used as training targets, capped at one per correction. Thumbs-down without a correction
+  is never used.
+
+### Training
+
+- **Train adapter** needs at least 15 style corrections and 25 examples. These thresholds are in `config.yaml`.
+- Chat pauses (HTTP 423) while training runs. Indexing and training never run together.
+- Training also adds refusal examples (same question, unrelated sources, target "not found") and the base
+  model's own answers to up to 8 of your prompts, so the adapter keeps base behaviour where you gave no correction.
+- Every fifth correction is held out. The adapter is scored against the base model on held-out corrections
+  the base model gets wrong.
+- An adapter is marked **ready** only if all three checks pass:
+  1. Its best validation loss is at least 3% below the base model's.
+  2. A quality probe passes (four held-out prompts; non-empty greedy answers, no heavy repetition).
+  3. The held-out check passes, or reports no signal.
+
+  These are checks, not measures of answer quality. Read the answers before relying on an adapter.
+- Activate an adapter from the Training panel. `v000` is the base model. Activation reloads the model.
+  Adapters trained for a different base model are refused.
+
+## Token usage
+
+Every model call is recorded with the model's own counts. Nothing is estimated for real calls.
+
+- **Chat answers:** prompt tokens, answer tokens, latency, generation speed, peak memory, and status.
+- **Training:** tokens trained on, per run, with duration and speed.
+- **Quality probe and self-anchors:** prompt and generated tokens of the generations used in training.
+
+The **Token usage** panel shows 24 h, 7-day or 30-day totals, the split by source, a per-day chart, chat
+efficiency (average prompt size against the context window), the heaviest chats, and recent training runs.
+The same data is available as JSON at `GET /api/usage?days=N`.
+
+## Data and reset
+
+Everything lives in `data/` (git-ignored):
+
+| Path | Contents |
+|---|---|
+| `data/app.db` | sources, documents, chunks, chats, feedback, adapters, usage events |
+| `data/adapters/vNNN/` | dataset, training config, train log, adapter weights |
+| `data/logs/app.log` | application log |
+| `data/models/` | embedder cache |
+| `data/models_ready.json` | marker for offline mode |
+
+To reset, stop the app and delete `data/`. Source folders on disk are never modified.
+
+## Configuration
+
+Defaults live in `config.yaml`. Personal overrides go in `data/config.local.yaml`, which is merged on top of the
+defaults. The server host must be loopback (`127.0.0.1` or `localhost`); other values are rejected at startup.
+
+## Security model
+
+- Single user, on this machine only. The server binds to loopback.
+- Every `/api/*` request must carry a per-launch token. The token is generated at startup, passed in the URL
+  fragment, and kept in `sessionStorage`. It is removed from the address bar.
+- Host headers must be loopback, which blocks DNS-rebinding attacks. No CORS is configured.
+- Archive extraction is in memory. Zip-slip paths, absolute paths, encrypted members and tar links are refused.
+- Symlinks in folder sources are followed only when they point inside the source root.
+- The app refuses to index its own `data/` folder, the project folder, and the filesystem root.
+
+## Known limits
+
+- The quality probe is four prompts, greedy, 128 tokens. It catches empty and looping output, not wrong answers.
+- Refusal examples are built from other chats' sources, so a few may still contain the answer.
+- Archives nest one level (`max_depth` 2). Deeper archives are skipped.
+- RapidOCR is a guarded fallback. It runs only if that package is installed, and it is not installed by default.
+- Deleting a chat keeps its feedback, because feedback is training data. The built-in **User corrections** source is
+  read-only and cannot be removed.
+- Changing the embedding model marks every document stale and re-embeds on the next index run. Changing the
+  embedding dimension is not supported without wiping `data/`.
+- Chat retrieval does not filter by source. The source filter in the API is applied after a global top-k.
+
+## Tests
+
+```bash
+uv run pytest                                    # fast suite (no model needed)
+RUN_MLX=1 HF_HUB_OFFLINE=1 uv run pytest         # adds real-model tests (model must be cached)
+```
+
+## Project layout
+
+```
+run.py                  launcher: ensures uv, syncs the environment, starts the server
+config.yaml             defaults (model, embedding, ingest, retrieval, feedback, training)
+localrag/
+  api/                  FastAPI routes (chat, sources, feedback, training, models, usage)
+  ingest/               scanner, archive reader, loaders per format, indexing pipeline
+  rag/                  chunker, embedders, hybrid retriever
+  llm/                  MLX engine (one thread owns the model), prompts, chat compaction
+  train/                dataset builder, LoRA recipe, training manager and worker, probe, quality checks
+  migrations/           SQLite schema
+web/                    static UI: index.html, css, js modules (no build step)
+tests/                  pytest suite
+```
+
+## Measured
+
+Training at the 3B profile (4096 tokens, batch 2) with the chat model loaded: worker peak about 6.0 GB, chat
+model 1.7 GB (MLX peak values from an Apple Silicon 16 GB machine).

@@ -1,0 +1,37 @@
+[project]
+name = "localrag"
+version = "0.1.0"
+description = "Local RAG chat tool on MLX with feedback-driven LoRA adapters"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "sse-starlette>=2.1",
+  "pydantic>=2.7",
+  "pydantic-settings>=2.4",
+  "pyyaml>=6.0",
+  "pathspec>=0.12",
+  "sqlite-vec>=0.1.6",
+  "fastembed>=0.4",
+  "mlx-embeddings>=0.0.5",
+  "mlx-lm>=0.20",
+  "pymupdf>=1.24",
+  "python-docx>=1.1",
+  "openpyxl>=3.1",
+  "beautifulsoup4>=4.12",
+  "charset-normalizer>=3.3",
+  "ocrmac>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["localrag"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

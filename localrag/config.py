@@ -1,0 +1,152 @@
+"""Configuration: config.yaml (committed defaults) merged with data/config.local.yaml."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_FILE = ROOT / "config.yaml"
+DATA_DIR = ROOT / "data"
+LOCAL_FILE = DATA_DIR / "config.local.yaml"
+
+
+class ServerCfg(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = 8765
+    open_browser: bool = True
+
+
+class ModelCfg(BaseModel):
+    id: str = "mlx-community/Qwen2.5-3B-Instruct-4bit"
+    context_window: int = 32768   # tokens the model can attend to; used for context-usage analysis
+    max_new_tokens: int = 768
+    temperature: float = 0.2
+    top_p: float = 0.9
+    unload_during_training: str = "auto"
+    cache_limit_gb: float = 1.0
+
+
+class EmbeddingCfg(BaseModel):
+    id: str = "BAAI/bge-small-en-v1.5"
+    dim: int = 384
+    backend: str = "mlx"
+    batch_size: int = 32
+    query_prefix: str = "Represent this sentence for searching relevant passages: "
+
+
+class OcrCfg(BaseModel):
+    engine: str = "vision"
+    min_page_chars: int = 20
+
+
+class ArchivesCfg(BaseModel):
+    max_depth: int = 2
+    max_members: int = 10000
+    max_total_mb: int = 2048
+    max_ratio: int = 100
+
+
+class IngestCfg(BaseModel):
+    chunk_tokens: int = 400
+    overlap_tokens: int = 60
+    code_lines: int = 60
+    code_overlap: int = 10
+    table_rows: int = 25
+    max_rows_per_table: int = 50000
+    max_file_mb: int = 50
+    min_free_disk_gb: float = 2.0
+    respect_gitignore: bool = True
+    ocr: OcrCfg = Field(default_factory=OcrCfg)
+    archives: ArchivesCfg = Field(default_factory=ArchivesCfg)
+
+
+class RetrievalCfg(BaseModel):
+    top_k: int = 6
+    candidate_k: int = 30
+    rrf_k: int = 60
+    context_tokens: int = 3500
+    history_turns: int = 4
+
+
+class FeedbackCfg(BaseModel):
+    min_style_corrections: int = 15
+    min_user_examples: int = 25
+    min_valid_examples: int = 4
+    grounding_threshold: float = 0.5
+
+
+class TrainProfile(BaseModel):
+    num_layers: int
+    max_seq_length: int
+    rank: int = 8
+    scale: float = 20.0
+    dropout: float = 0.05
+    learning_rate: float = 2e-5
+    epochs: int = 3
+    min_iters: int = 50
+    max_iters: int = 400
+
+
+def _default_profiles() -> dict[str, TrainProfile]:
+    return {
+        "3b": TrainProfile(num_layers=16, max_seq_length=4096, rank=8, scale=20.0, dropout=0.05,
+                           learning_rate=2e-5, epochs=3, min_iters=30, max_iters=400),
+        "7b": TrainProfile(num_layers=8, max_seq_length=3072, rank=8, scale=20.0, dropout=0.05,
+                           learning_rate=2e-5, epochs=3, min_iters=30, max_iters=400),
+    }
+
+
+class TrainingCfg(BaseModel):
+    profile: str = "auto"
+    profiles: dict[str, TrainProfile] = Field(default_factory=_default_profiles)
+    anchor_ratio_refusal: float = 0.2
+    anchor_ratio_self: float = 0.2
+    seed: int = 0
+
+
+class Settings(BaseModel):
+    server: ServerCfg = Field(default_factory=ServerCfg)
+    model: ModelCfg = Field(default_factory=ModelCfg)
+    embedding: EmbeddingCfg = Field(default_factory=EmbeddingCfg)
+    ingest: IngestCfg = Field(default_factory=IngestCfg)
+    retrieval: RetrievalCfg = Field(default_factory=RetrievalCfg)
+    feedback: FeedbackCfg = Field(default_factory=FeedbackCfg)
+    training: TrainingCfg = Field(default_factory=TrainingCfg)
+
+    @property
+    def data_dir(self) -> Path:
+        return DATA_DIR
+
+    @property
+    def db_path(self) -> Path:
+        return DATA_DIR / "app.db"
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    with path.open("r", encoding="utf-8") as fh:
+        return yaml.safe_load(fh) or {}
+
+
+def _deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for key, val in over.items():
+        if isinstance(val, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], val)
+        else:
+            out[key] = val
+    return out
+
+
+def load_settings(extra: dict[str, Any] | None = None) -> Settings:
+    merged = _deep_merge(_read_yaml(DEFAULT_FILE), _read_yaml(LOCAL_FILE))
+    if extra:
+        merged = _deep_merge(merged, extra)
+    settings = Settings.model_validate(merged)
+    if settings.server.host not in ("127.0.0.1", "localhost"):
+        raise ValueError("server.host must be loopback (127.0.0.1 or localhost)")
+    return settings

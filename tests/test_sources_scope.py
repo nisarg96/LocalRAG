@@ -1,0 +1,80 @@
+from fastapi.testclient import TestClient
+
+from localrag import db
+from localrag.api.app import create_app
+from localrag.ingest.pipeline import index_source
+from localrag.llm.engine import FakeEngine
+from localrag.rag.embedder import HashEmbedder
+from tests.conftest import HEADERS, TOKEN
+
+
+def _client(settings):
+    app = create_app(settings, TOKEN, engine=FakeEngine(), embedder=HashEmbedder(384), load_model=False)
+    return TestClient(app, base_url=f"http://127.0.0.1:{settings.server.port}")
+
+
+def test_include_patterns_limit_indexed_files(settings, docs_dir, job_id):
+    (docs_dir / "a.md").write_text("markdown text", encoding="utf-8")
+    (docs_dir / "b.txt").write_text("plain text", encoding="utf-8")
+    conn = db.connect(settings.db_path)
+    sid = conn.execute("INSERT INTO sources(path, kind, include_json, created_at) VALUES (?, 'dir', ?, 'now')",
+                       (str(docs_dir), '["*.md"]')).lastrowid
+    stats = index_source(settings, sid, HashEmbedder(384), job_id)
+    assert stats["indexed"] == 1
+    names = {r[0] for r in conn.execute("SELECT rel_path FROM documents")}
+    assert names == {"a.md"}
+
+
+def test_overlapping_source_rejected_with_409(settings, docs_dir):
+    nested = docs_dir / "sub"
+    nested.mkdir()
+    with _client(settings) as c:
+        assert c.post("/api/sources", json={"path": str(docs_dir), "index_now": False}, headers=HEADERS).status_code == 201
+        r = c.post("/api/sources", json={"path": str(nested), "index_now": False}, headers=HEADERS)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "ALREADY_EXISTS"
+        assert "source_id" in r.json()["error"]["details"]
+        parent = docs_dir.parent
+        r = c.post("/api/sources", json={"path": str(parent), "index_now": False}, headers=HEADERS)
+        assert r.status_code == 409
+
+
+def test_parent_folder_does_not_index_data_dir(settings, tmp_path_factory, job_id, monkeypatch):
+    # A parent folder that contains the app data dir must not index the app's own logs and DB.
+    from localrag.config import Settings
+
+    parent = tmp_path_factory.mktemp("parent")
+    data = parent / "appdata"
+    data.mkdir()
+    (parent / "notes.md").write_text("real notes", encoding="utf-8")
+    (data / "app.log").write_text("internal log line", encoding="utf-8")
+    monkeypatch.setattr(Settings, "data_dir", property(lambda self: data))
+
+    conn = db.connect(settings.db_path)
+    sid = conn.execute("INSERT INTO sources(path, kind, created_at) VALUES (?, 'dir', 'now')",
+                       (str(parent),)).lastrowid
+    index_source(settings, sid, HashEmbedder(384), job_id)
+    names = {r[0] for r in conn.execute("SELECT rel_path FROM documents")}
+    assert names == {"notes.md"}
+
+
+def test_pick_returns_path_or_none_on_cancel(client, monkeypatch):
+    from localrag.api import routes_pick
+    import subprocess as sp
+
+    class Done:
+        returncode = 0
+        stdout = "/Users/me/Notes/\n"
+        stderr = ""
+
+    monkeypatch.setattr(routes_pick.subprocess, "run", lambda *a, **k: Done())
+    r = client.post("/api/pick?kind=folder", headers=HEADERS)
+    assert r.status_code == 200 and r.json() == {"path": "/Users/me/Notes"}
+
+    class Cancel:
+        returncode = 1
+        stdout = ""
+        stderr = "execution error: User canceled. (-128)"
+
+    monkeypatch.setattr(routes_pick.subprocess, "run", lambda *a, **k: Cancel())
+    assert client.post("/api/pick?kind=file", headers=HEADERS).json() == {"path": None}
+    assert client.post("/api/pick?kind=bogus", headers=HEADERS).status_code == 422

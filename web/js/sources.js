@@ -1,0 +1,151 @@
+// Sources panel: add, list, reindex, remove, and indexing progress.
+import { api } from "./api.js";
+import { el, errorMessage, toast } from "./ui.js";
+
+const els = {
+  form: document.getElementById("add-source"),
+  path: document.getElementById("source-path"),
+  list: document.getElementById("sources"),
+  empty: document.getElementById("sources-empty"),
+  job: document.getElementById("job-status"),
+};
+
+let pollTimer = 0;
+let trackedJobId = null;
+let onChanged = () => {};
+
+export function onSourcesChanged(fn) {
+  onChanged = fn;
+}
+
+async function refreshCorrections() {
+  try {
+    const data = await api("/corrections");
+    document.getElementById("corrections-count").textContent = String(data.count);
+    document.getElementById("corrections").hidden = data.items.length === 0;
+    document.getElementById("corrections-list").replaceChildren(...data.items.map((c) =>
+      el("li", {}, el("div", { class: "row-title", text: c.question || "(question)" }),
+        el("div", { class: "row-meta", text: c.excluded ? `excluded: ${c.correction}` : c.correction }))));
+  } catch (_) {
+    // informational view; never block the sources list on it
+  }
+}
+
+export async function refreshSources() {
+  refreshCorrections();
+  const sources = await api("/sources");
+  els.list.replaceChildren(...sources.map(sourceRow));
+  els.empty.hidden = sources.length > 0;
+  return sources;
+}
+
+function sourceRow(s) {
+  const stateClass = { ready: "pill-ok", indexing: "pill-warn", unavailable: "pill-error", error: "pill-error" }[s.state] || "pill-muted";
+  const meta = el("div", { class: "row-meta" },
+    el("span", { class: `pill ${stateClass}`, text: s.state }),
+    el("span", { text: `${s.doc_count} files · ${s.chunk_count} chunks` }),
+    s.error_count ? el("span", { class: "error-text", text: `${s.error_count} errors` }) : null,
+  );
+  const actions = el("div", { class: "row-actions" },
+    el("button", { class: "btn btn-small", type: "button", text: "Reindex", onclick: () => reindex(s.id) }),
+    el("button", { class: "btn btn-small", type: "button", text: "Remove", onclick: () => removeSource(s) }),
+  );
+  return el("li", { title: s.path },
+    el("div", { class: "row-title", text: s.path.split("/").pop() || s.path }),
+    meta,
+    actions,
+  );
+}
+
+async function addSource(event) {
+  event.preventDefault();
+  const path = els.path.value.trim();
+  if (!path) return;
+  try {
+    const out = await api("/sources", { method: "POST", body: { path, index_now: true } });
+    els.path.value = "";
+    if (out.job_id) trackJob(out.job_id);
+    await refreshSources();
+    onChanged();
+  } catch (err) {
+    toast(errorMessage(err));
+  }
+}
+
+async function reindex(sourceId) {
+  try {
+    const out = await api("/index", { method: "POST", body: { source_ids: [sourceId] } });
+    trackJob(out.job_id);
+  } catch (err) {
+    toast(errorMessage(err));
+  }
+}
+
+async function removeSource(source) {
+  const ok = window.confirm(`Remove ${source.path} from LocalRAG?\n\nThe files on disk are not deleted.`);
+  if (!ok) return;
+  try {
+    await api(`/sources/${source.id}`, { method: "DELETE" });
+    await refreshSources();
+    onChanged();
+  } catch (err) {
+    toast(errorMessage(err));
+  }
+}
+
+// Poll one job until it finishes. The server has no job list endpoint yet, so track jobs we started.
+export function trackJob(jobId) {
+  if (trackedJobId === jobId) return;
+  clearInterval(pollTimer);
+  trackedJobId = jobId;
+  els.job.hidden = false;
+  els.job.textContent = "Starting indexing…";
+  pollTimer = setInterval(async () => {
+    try {
+      const job = await api(`/jobs/${jobId}`);
+      if (job.status === "queued" || job.status === "running") {
+        const p = job.live_progress;
+        els.job.textContent = p
+          ? `Indexing ${p.done} of ${p.total}: ${p.current}`
+          : "Indexing…";
+        await refreshSources();
+        return;
+      }
+      clearInterval(pollTimer);
+      trackedJobId = null;
+      els.job.hidden = true;
+      await refreshSources();
+      onChanged();
+      if (job.status === "succeeded") toast("Indexing finished");
+      else if (job.status === "failed") toast(`Indexing failed: ${job.error || "unknown error"}`, { ms: 6000 });
+      else toast(`Indexing ${job.status}`);
+    } catch (err) {
+      clearInterval(pollTimer);
+      trackedJobId = null;
+      els.job.hidden = true;
+      toast(errorMessage(err));
+    }
+  }, 800);
+}
+
+// Ask the server to open the native folder or file chooser; the path comes back as a real absolute path.
+async function pickAndAdd(kind, button) {
+  button.disabled = true;
+  try {
+    const out = await api(`/pick?kind=${kind}`, { method: "POST" });
+    if (!out.path) return;
+    els.path.value = out.path;
+    els.form.requestSubmit();
+  } catch (err) {
+    toast(errorMessage(err), { ms: 6000 });
+  } finally {
+    button.disabled = false;
+  }
+}
+
+export function initSources() {
+  els.form.addEventListener("submit", addSource);
+  document.getElementById("pick-folder").addEventListener("click", (e) => pickAndAdd("folder", e.currentTarget));
+  document.getElementById("pick-file").addEventListener("click", (e) => pickAndAdd("file", e.currentTarget));
+  refreshSources().catch((err) => toast(errorMessage(err)));
+}

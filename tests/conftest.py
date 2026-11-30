@@ -1,0 +1,40 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from localrag import db
+from localrag.api.app import create_app
+from localrag.config import Settings
+from localrag.llm.engine import FakeEngine
+from localrag.rag.embedder import HashEmbedder
+
+TOKEN = "test-token"
+HEADERS = {"X-LocalRAG-Token": TOKEN}
+
+
+@pytest.fixture()
+def settings(tmp_path, monkeypatch):
+    s = Settings()
+    monkeypatch.setattr(Settings, "db_path", property(lambda self: tmp_path / "app.db"))
+    monkeypatch.setattr(Settings, "data_dir", property(lambda self: tmp_path))
+    db.migrate(s.db_path)
+    return s
+
+
+@pytest.fixture()
+def docs_dir(tmp_path_factory):
+    # Outside the app data dir, which is refused as a source.
+    return tmp_path_factory.mktemp("docs")
+
+
+@pytest.fixture()
+def client(settings):
+    app = create_app(settings, TOKEN, engine=FakeEngine(), embedder=HashEmbedder(384), load_model=False)
+    with TestClient(app, base_url=f"http://127.0.0.1:{settings.server.port}") as c:
+        yield c
+
+
+@pytest.fixture()
+def job_id(settings):
+    conn = db.connect(settings.db_path)
+    cur = conn.execute("INSERT INTO jobs(kind, status, created_at) VALUES ('index', 'running', 'now')")
+    return cur.lastrowid

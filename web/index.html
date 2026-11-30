@@ -27,7 +27,8 @@
       <div id="messages" class="messages" aria-live="polite">
         <div class="welcome">
           <h1>Ask your documents</h1>
-          <p>Answers come from the sources you add, stay on this machine, and cite where they came from.</p>
+          <p>Answers come from the sources you add and cite where they came from. Nothing leaves this machine
+            unless you allow a web search for a question.</p>
         </div>
       </div>
 
@@ -35,6 +36,12 @@
         <div class="composer-toolbar">
           <span id="model-pill" class="pill pill-muted">connecting…</span>
           <select id="model-select" class="model-select" aria-label="Local model" title="Choose the local model"></select>
+          <select id="web-mode" class="web-mode" aria-label="Search the web for this message"
+                  title="Search the web for this message. Auto: only when the question needs live information, after you allow it.">
+            <option value="" selected>Search the web: auto</option>
+            <option value="on">Search the web: on</option>
+            <option value="off">Search the web: off</option>
+          </select>
         </div>
         <form id="composer" class="composer" autocomplete="off">
           <textarea id="input" rows="1" placeholder="Ask a question about your sources…" aria-label="Message"></textarea>
@@ -91,8 +98,40 @@
           <div id="usage-body" class="usage-body"></div>
         </div>
       </details>
+
+      <details id="web-panel" class="panel usage-panel">
+        <summary class="panel-head"><h2>Web access</h2>
+          <select id="web-policy" class="usage-select" aria-label="Web search policy">
+            <option value="ask">Ask</option><option value="always">Always allow</option><option value="never">Never</option>
+          </select>
+        </summary>
+        <div class="usage-body">
+          <p id="web-state" class="empty-note"></p>
+          <p class="empty-note">Only the search text you approve is sent to DuckDuckGo. Never document content,
+            sources, chat history or your location.</p>
+          <div class="row-actions"><button id="web-revoke" class="btn btn-small" type="button">Revoke permission</button></div>
+          <div class="usage-h">Sent to the web (last 100)</div>
+          <ul id="web-log" class="list web-log"></ul>
+          <p id="web-log-empty" class="empty-note" hidden>Nothing has been sent.</p>
+        </div>
+      </details>
     </aside>
   </div>
+
+  <dialog id="web-dialog" class="web-dialog" aria-labelledby="web-dialog-title">
+    <h2 id="web-dialog-title">Search the web?</h2>
+    <p id="web-dialog-reason" class="web-dialog-reason"></p>
+    <p>Only this text will be sent to DuckDuckGo:</p>
+    <pre id="web-dialog-query" class="web-dialog-query"></pre>
+    <p class="web-dialog-note">No document content, sources, chat history or location is sent. DuckDuckGo sees your
+      IP address, as with any web request. The answer uses the result snippets, not full pages.</p>
+    <div class="web-dialog-actions">
+      <button class="btn btn-primary" type="button" data-decision="once">Once</button>
+      <button class="btn" type="button" data-decision="session">This session</button>
+      <button class="btn" type="button" data-decision="always">Always</button>
+      <button class="btn" type="button" data-decision="deny">Deny</button>
+    </div>
+  </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
 

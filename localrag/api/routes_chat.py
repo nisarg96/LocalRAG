@@ -5,7 +5,7 @@ import asyncio
 import json
 import threading
 import time
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -18,6 +18,7 @@ from localrag.llm.prompts import build_messages, pack_sources
 from localrag.rag.retriever import Hit, search
 from localrag import usage
 from localrag.util import new_id, now_iso
+from localrag.web import flow as web_flow
 
 router = APIRouter()
 
@@ -27,6 +28,10 @@ class ChatOptions(BaseModel):
     source_ids: list[int] | None = None
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, ge=16, le=4096)
+    # None: automatic (intent check). True: search the web for this message. False: never for this message.
+    web: bool | None = None
+    # The user's answer to a web_permission event, sent with the re-sent message.
+    web_decision: Literal["once", "session", "always", "deny"] | None = None
 
 
 class ChatIn(BaseModel):
@@ -44,6 +49,27 @@ def _source_dict(n: int, hit: Hit) -> dict[str, Any]:
         "n": n, "chunk_id": hit.chunk_id, "doc_id": hit.doc_id, "path": hit.uri,
         "label": hit.label, "snippet": hit.text[:240], "score": hit.score,
     }
+
+
+def _fixed_reply(conn, chat_id: str, seq: int, message: str, text: str, gen: dict[str, Any],
+                 model_id: str, web: dict[str, Any] | None) -> EventSourceResponse:
+    """Store and stream a reply that does not come from the model (no generation, no usage record)."""
+    now = now_iso()
+    user_id, asst_id = new_id(), new_id()
+    conn.execute("INSERT INTO messages(id, chat_id, seq, role, content, status, created_at) "
+                 "VALUES (?, ?, ?, 'user', ?, 'complete', ?)", (user_id, chat_id, seq + 1, message, now))
+    conn.execute("INSERT INTO messages(id, chat_id, seq, role, content, status, model_id, tokens_out, latency_ms, "
+                 "gen_json, sources_json, created_at) VALUES (?, ?, ?, 'assistant', ?, 'complete', ?, 0, 0, ?, '[]', ?)",
+                 (asst_id, chat_id, seq + 2, text, model_id, json.dumps(gen), now))
+    conn.execute("UPDATE chats SET updated_at=? WHERE id=?", (now, chat_id))
+
+    async def stream():
+        yield _sse("meta", {"chat_id": chat_id, "user_message_id": user_id, "assistant_message_id": asst_id,
+                            "adapter_version": None, "sources": [], "web": web})
+        yield _sse("token", {"t": text})
+        yield _sse("done", {"finish_reason": gen["finish_reason"], "tokens_out": 0, "latency_ms": 0})
+
+    return EventSourceResponse(stream())
 
 
 def _history(conn, chat_id: str, turns: int) -> list[dict[str, str]]:
@@ -94,11 +120,32 @@ async def chat(body: ChatIn, request: Request) -> EventSourceResponse:
         if not conn.execute("SELECT 1 FROM chats WHERE id = ?", (chat_id,)).fetchone():
             raise AppError("NOT_FOUND", 404, "chat not found")
         seq = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()[0]
-    else:
+
+    # Web lookup is decided before anything is written: a permission request must leave no chat rows.
+    web = web_flow.plan(conn, app.state, chat_id, body.message, body.options.web, body.options.web_decision)
+    if web.action == "ask":
+        async def ask():
+            yield _sse("web_permission", {"query": web.query, "reason": web.reason})
+        return EventSourceResponse(ask())
+
+    if not chat_id:
         chat_id = new_id()
         conn.execute("INSERT INTO chats(id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
                      (chat_id, body.message[:60], now, now))
         seq = 0
+
+    web_meta, web_hits = web.meta(), []
+    if web.action == "clarify":
+        return _fixed_reply(conn, chat_id, seq, body.message, web_flow.CLARIFY_TEXT,
+                            {"finish_reason": web_flow.CLARIFY_FINISH, "time_hint": web.time_hint}, s.model.id,
+                            web_meta)
+    if web.action == "search":
+        outcome = await web_flow.run_search(conn, chat_id, web, app.state.web_client_factory)
+        web_meta = {"status": outcome.status, "query": web.query, "result_count": len(outcome.results)}
+        if not outcome.results:  # say so; never let the model answer a live question without the results
+            return _fixed_reply(conn, chat_id, seq, body.message, web_flow.failure_text(web.query, outcome),
+                                {"finish_reason": "web_" + outcome.status}, s.model.id, web_meta)
+        web_hits = [web_flow.WebHit(r) for r in outcome.results]
 
     # Older turns are compacted into a summary; only the last exchange stays verbatim (see llm/compact.py).
     summary = await refresh_summary(engine, conn, s, chat_id) if chat_id_existed else None
@@ -119,12 +166,14 @@ async def chat(body: ChatIn, request: Request) -> EventSourceResponse:
     try:
         top_k = body.options.top_k or s.retrieval.top_k
         hits = await asyncio.to_thread(_retrieve, s, app.state.embedder, body.message, top_k, body.options.source_ids)
+        hits = [*web_hits, *hits]  # web results first, so the context budget keeps them
         count = getattr(engine, "count_tokens", None)
         packed = pack_sources(hits, s.retrieval.context_tokens, count) if count else pack_sources(hits, s.retrieval.context_tokens)
         messages = build_messages(body.message, packed, history, history_turns=KEEP_VERBATIM_EXCHANGES,
-                                  count=count, summary=summary) if count else build_messages(
-            body.message, packed, history, history_turns=KEEP_VERBATIM_EXCHANGES, summary=summary)
-        sources = [_source_dict(i, h) for i, h in enumerate(packed, 1)]
+                                  count=count, summary=summary, web=bool(web_hits)) if count else build_messages(
+            body.message, packed, history, history_turns=KEEP_VERBATIM_EXCHANGES, summary=summary, web=bool(web_hits))
+        sources = [h.source_dict(i) if isinstance(h, web_flow.WebHit) else _source_dict(i, h)
+                   for i, h in enumerate(packed, 1)]
 
         # Snapshot exactly what the model sees, so feedback and training can reproduce it later.
         conn.execute("UPDATE messages SET prompt_json = ?, sources_json = ?, adapter_version = ? WHERE id = ?",
@@ -148,7 +197,7 @@ async def chat(body: ChatIn, request: Request) -> EventSourceResponse:
     async def stream():
         yield _sse("meta", {
             "chat_id": chat_id, "user_message_id": user_id, "assistant_message_id": asst_id,
-            "adapter_version": engine.state.adapter, "sources": sources,
+            "adapter_version": engine.state.adapter, "sources": sources, "web": web_meta,
         })
         parts: list[str] = []
         status, error, finish, tokens_out = "complete", None, "stop", 0

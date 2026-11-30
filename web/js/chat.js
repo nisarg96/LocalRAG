@@ -1,6 +1,7 @@
 // Chat panel: message list, streaming render, sources and citations, stop, chat history.
 import { api, streamChat } from "./api.js";
 import { copyText, el, errorMessage, toast } from "./ui.js";
+import { askWebPermission } from "./web.js";
 
 const els = {
   messages: document.getElementById("messages"),
@@ -12,6 +13,7 @@ const els = {
   newChat: document.getElementById("new-chat"),
   chatSearch: document.getElementById("chat-search"),
   chatsEmpty: document.getElementById("chats-empty"),
+  webMode: document.getElementById("web-mode"),
 };
 
 const state = {
@@ -108,7 +110,10 @@ function sourcesBlock(sources, msgId) {
     el("summary", { text: `Sources (${sources.length})` }),
     el("ol", {},
       sources.map((s) => el("li", { id: `${msgId}-src-${s.n}` },
-        el("div", { class: "src-label", text: `[${s.n}] ${s.label}` }),
+        s.url
+          ? el("div", { class: "src-label" }, `[${s.n}] `,
+            el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", text: s.label }))
+          : el("div", { class: "src-label", text: `[${s.n}] ${s.label}` }),
         el("div", { class: "src-snippet", text: s.snippet }),
       )),
     ),
@@ -306,8 +311,35 @@ export function newChat() {
 function welcomeNode() {
   return el("div", { class: "welcome" },
     el("h1", { text: "Ask your documents" }),
-    el("p", { text: "Answers come from the sources you add, stay on this machine, and cite where they came from." }),
+    el("p", { text: "Answers come from the sources you add and cite where they came from. Nothing leaves this "
+      + "machine unless you allow a web search for a question." }),
   );
+}
+
+// One line under an answer saying what happened with the web for it.
+function webNote(web) {
+  if (!web) return null;
+  const q = web.query ? ` for "${web.query}"` : "";
+  const text = {
+    ok: `Searched the web (DuckDuckGo)${q}: ${web.result_count} results. Only the result snippets were used.`,
+    no_results: `Web search${q} returned no results.`,
+    error: `Web search${q} failed.`,
+    timeout: `Web search${q} timed out.`,
+    denied: "Web search denied. Answered from your sources only.",
+    off: "Web search off for this message.",
+    disabled: "Web search is set to Never. Answered from your sources only.",
+    ask_location: "Nothing was sent to the web.",
+  }[web.status];
+  return text ? el("div", { class: "web-note", text }) : null;
+}
+
+// Per-message web choice: "" = auto, "on" = search (still asks), "off" = never. Resets after each send.
+function takeWebOptions() {
+  const mode = els.webMode.value;
+  els.webMode.value = "";
+  if (mode === "on") return { web: true };
+  if (mode === "off") return { web: false };
+  return {};
 }
 
 // ---- sending and streaming -------------------------------------------------
@@ -332,25 +364,45 @@ async function send(text) {
   scrollToBottom();
 
   const controller = new AbortController();
-  const active = { controller, assistantId: null, buf: "", parts, sources: [], failed: false };
+  const active = { controller, assistantId: null, buf: "", parts, sources: [], failed: false, web: null };
   state.active = active;
   updateComposer();
+  const options = takeWebOptions();
+  const dots = parts.status.querySelector(".dots");
 
   try {
-    for await (const ev of streamChat({ chat_id: state.chatId, message: text, options: {} }, controller.signal)) {
-      if (ev.event === "meta") {
-        state.chatId = ev.data.chat_id;
-        active.assistantId = ev.data.assistant_message_id;
-        active.sources = ev.data.sources || [];
-        parts.node.dataset.id = active.assistantId;
-        parts.status.querySelector(".dots").textContent = "Writing";
-      } else if (ev.event === "token") {
-        active.buf += ev.data.t;
-        parts.status.hidden = true;
-        scheduleRender(active);
-      } else if (ev.event === "error") {
-        fail(active, ev.data.message || "Generation failed.");
+    // A web_permission event means nothing was saved: ask, then send the same message again with the decision.
+    let decision = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let asked = null;
+      const body = { chat_id: state.chatId, message: text,
+        options: decision ? { ...options, web_decision: decision } : options };
+      for await (const ev of streamChat(body, controller.signal)) {
+        if (ev.event === "web_permission") {
+          asked = ev.data;
+        } else if (ev.event === "meta") {
+          state.chatId = ev.data.chat_id;
+          active.assistantId = ev.data.assistant_message_id;
+          active.sources = ev.data.sources || [];
+          active.web = ev.data.web || null;
+          parts.node.dataset.id = active.assistantId;
+          dots.textContent = "Writing";
+        } else if (ev.event === "token") {
+          active.buf += ev.data.t;
+          parts.status.hidden = true;
+          scheduleRender(active);
+        } else if (ev.event === "done") {
+          const finish = ev.data.finish_reason || "";
+          active.fixed = finish === "ask_location" || finish.startsWith("web_");
+        } else if (ev.event === "error") {
+          fail(active, ev.data.message || "Generation failed.");
+        }
       }
+      if (!asked) break;
+      if (decision) { fail(active, "The server asked for web permission again."); break; }
+      dots.textContent = "Waiting for your choice";
+      decision = await askWebPermission(asked);
+      dots.textContent = decision === "deny" ? "Reading sources" : "Searching the web";
     }
   } catch (err) {
     fail(active, errorMessage(err));
@@ -365,8 +417,12 @@ async function send(text) {
       parts.body.append(el("div", { class: "status-line", text: "No answer." }));
     }
     appendSources(parts.node, active.sources, active.assistantId);
+    const note = webNote(active.web);
+    if (note) parts.node.append(note);
     if (!active.failed && active.assistantId && active.buf !== "") {
-      parts.node.append(actionBar(active.buf), feedbackBar(active.assistantId, null));
+      parts.node.append(actionBar(active.buf));
+      // Fixed replies (asking for a city, failed web search) are not model answers: no feedback.
+      if (!active.fixed) parts.node.append(feedbackBar(active.assistantId, null));
     }
     state.active = null;
     updateComposer();

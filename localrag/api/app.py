@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from localrag import db
-from localrag.api import routes_chat, routes_feedback, routes_models, routes_pick, routes_sources, routes_train, routes_usage
+from localrag.api import routes_chat, routes_feedback, routes_models, routes_pick, routes_sources, routes_train, routes_usage, routes_web
 from localrag.config import ROOT, Settings
 from localrag.errors import install_handlers
 from localrag.ingest.pacing import set_thread_qos
@@ -71,6 +71,8 @@ def create_app(
                                                   initializer=set_thread_qos, initargs=(settings.ingest.index_qos,))
     app.state.background: set[asyncio.Task] = set()  # strong refs to fire-and-forget tasks (asyncio holds them weakly)
     app.state.train = TrainManager(settings, app.state.heavy)
+    app.state.web_session_granted = False  # web permission "session": in memory, ends when the server stops
+    app.state.web_client_factory = None    # tests inject an httpx client factory; None uses the real client
     install_handlers(app)
     app.add_middleware(LocalOnlyMiddleware, token=token, port=settings.server.port)
 
@@ -103,6 +105,7 @@ def create_app(
     app.include_router(routes_usage.router, prefix="/api")
     app.include_router(routes_pick.router, prefix="/api")
     app.include_router(routes_models.router, prefix="/api")
+    app.include_router(routes_web.router, prefix="/api")
 
     # Static UI. Assets under /static; /api is never served here.
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")

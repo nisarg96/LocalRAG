@@ -5,6 +5,7 @@ import { refreshTraining } from "./train.js";
 import { initSources, onSourcesChanged, refreshSources, trackJob } from "./sources.js";
 import { initTraining, onTrainingChanged } from "./train.js";
 import { initUsage, refreshUsage } from "./usage.js";
+import { initWeb, refreshWeb } from "./web.js";
 import { errorMessage, toast } from "./ui.js";
 
 const pill = document.getElementById("model-pill");
@@ -99,8 +100,9 @@ function boot() {
   initTraining();
   onTrainingChanged(() => {});
   initUsage();
+  initWeb();
   // onChatsChanged keeps one listener: register it once, or a later call silently replaces it.
-  onChatsChanged(() => refreshUsage());
+  onChatsChanged(() => { refreshUsage(); refreshWeb().catch(() => {}); });
   onFeedbackChanged(() => refreshTraining().catch(() => {}));
   setInterval(() => refreshTraining().catch(() => {}), 15000);
   onSourcesChanged(() => {});

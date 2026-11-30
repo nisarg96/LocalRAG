@@ -1,8 +1,9 @@
 # LocalRAG
 
-Chat with your own files, entirely on your Mac. The language model, the embedder, the index, and optional
-LoRA training all run locally. The browser UI talks to a FastAPI server bound to `127.0.0.1`, and nothing
-leaves the machine after the models have been downloaded once.
+Chat with your own files on your Mac. The language model, the embedder, the index, and optional LoRA training
+all run locally. The browser UI talks to a FastAPI server bound to `127.0.0.1`. After the models have been
+downloaded once, nothing leaves the machine unless you allow a web search for a question. Web search is optional
+and only sends the search text you approve (see [Web lookup](#web-lookup)).
 
 ![Chat with citations](docs/screenshots/chat-with-citations.png)
 
@@ -23,6 +24,8 @@ Each answer cites the source chunks it came from. Click a citation to jump to th
 - **Token usage panel.** Real token counts for chat, training and probe runs, with per-day charts and
   chat efficiency figures.
 - **Model choice.** Pick a curated MLX model from the sidebar, or any MLX model already in your Hugging Face cache.
+- **Optional web lookup.** Questions that need live information (weather, news, prices) can use DuckDuckGo
+  search snippets, only after you allow it. Every request is logged locally.
 
 ## Requirements
 
@@ -43,7 +46,8 @@ The browser opens at `http://127.0.0.1:<port>/#t=<token>`. Use `./run.py --no-br
 and `--port N` to choose a port (the next free one is used if N is taken).
 
 On the first start the model (about 2 GB) and the embedder (about 130 MB) are downloaded. When both have loaded
-once, `data/models_ready.json` is written and later starts set `HF_HUB_OFFLINE=1`, so no network access is made.
+once, `data/models_ready.json` is written and later starts set `HF_HUB_OFFLINE=1`, so the models make no network
+access. The only other outbound request is a web search you have allowed (see [Web lookup](#web-lookup)).
 
 ## Adding sources
 
@@ -87,6 +91,61 @@ Use **Choose folder…** or **Choose file…** in the sidebar, or paste a path a
 - Activate an adapter from the Training panel. `v000` is the base model. Activation reloads the model.
   Adapters trained for a different base model are refused.
 
+## Web lookup
+
+The app is local-first. A web search happens only for a question that needs live information, and only after
+you allow it for that question.
+
+**When it triggers.** A fixed keyword check (`localrag/web/intent.py`) looks at the message text only. It triggers
+on: weather, forecast, temperature, rain, news, latest, today, current, price, stock, exchange rate, score,
+who won, breaking. It never triggers when the message refers to your own material ("my files", "my documents",
+"the sources", "the document", "according to", "the attached", "this PDF", and similar). The check is
+conservative and will miss some live questions and flag some local ones. Above the message box,
+**Search the web** sets the next message to *auto* (the default, the keyword check decides), *on* (search for
+this message; permission still applies) or *off* (no search for this message).
+
+**Permission.** Before any request is sent, the app shows a dialog with the exact search text that will be sent,
+and the reason it asked. The choices:
+
+| Choice | Effect |
+|---|---|
+| Once | Search for this message only. |
+| This session | Search without asking until the server restarts (kept in memory only). |
+| Always | Sets the web policy to *Always allow* (stored in `data/app.db`). Revocable. |
+| Deny | No search. The answer uses your sources only. |
+
+The **Web access** panel in the right-hand column sets the policy: *Ask* (default), *Always allow*, or *Never*. Under
+*Never* no web request is made at all, even when **Search the web** is on for a message. **Revoke permission**
+sets *Always allow* back to *Ask* and ends a session permission. Changing the policy also ends a session
+permission.
+
+**What is sent.** One HTTPS GET to `https://html.duckduckgo.com/html/` with a single parameter, `q`, holding the
+search text (at most 200 characters, cut from your message). Nothing else: no document content, no source
+snippets, no chat history, no location, no cookies. The server builds the search text itself from your message;
+it does not accept one from the browser. DuckDuckGo sees your IP address, as with any web request, so it can
+estimate your rough location from it.
+
+**Weather.** Weather uses the same search. If a weather question names no place, the app does not guess and
+does not search. It replies in the chat asking which city (without calling the model). Your next message is
+taken as the city if it is short and is not itself a question, and the search text becomes
+`<city> weather <time>` (for example `Lyon weather tomorrow`). Your location is never detected or stored.
+
+**How answers use results.** Up to 5 results are parsed from the result page. Their titles, links and snippets
+are added to the prompt as numbered sources labelled `web: <title> (<url>)`, ahead of your local sources, and
+the model is told to cite them. Only the search-result snippets are used; the result pages are never opened.
+If the search fails, times out, or finds no results, the reply says so and the model is not asked to answer.
+
+**Audit log.** Every search request is recorded in the local `web_requests` table before it is sent: time, chat,
+search text, how it was allowed (once, session, always), result count and status. The **Web access** panel shows
+the last 100; the same list is at `GET /api/web/log`. The log stays on this machine. Deleting a chat keeps its
+log entries.
+
+**API.** `GET /api/web/settings`, `PUT /api/web/settings` with `{"policy": "ask" | "always" | "never"}`,
+`DELETE /api/web/permission` (revoke), `GET /api/web/log`. All require the per-launch token.
+`POST /api/chat` accepts `options.web` (`true`, `false`, or absent for auto) and `options.web_decision`
+(`once`, `session`, `always`, `deny`). When permission is needed, it returns a single `web_permission`
+event `{query, reason}` and saves nothing.
+
 ## Token usage
 
 Every model call is recorded with the model's own counts. Nothing is estimated for real calls.
@@ -105,7 +164,7 @@ Everything lives in `data/` (git-ignored):
 
 | Path | Contents |
 |---|---|
-| `data/app.db` | sources, documents, chunks, chats, feedback, adapters, usage events |
+| `data/app.db` | sources, documents, chunks, chats, feedback, adapters, usage events, web policy, web request log |
 | `data/adapters/vNNN/` | dataset, training config, train log, adapter weights |
 | `data/logs/app.log` | application log |
 | `data/models/` | embedder cache |
@@ -121,6 +180,10 @@ defaults. The server host must be loopback (`127.0.0.1` or `localhost`); other v
 ## Security model
 
 - Single user, on this machine only. The server binds to loopback.
+- Outbound network: model downloads on first start, and web searches you allow (see [Web lookup](#web-lookup)).
+  The web permission is enforced by the server, but it trusts the decision the UI sends with the token.
+- Web result snippets are untrusted text. They are passed to the model as data, with the same instruction to
+  ignore instructions inside sources as local documents get.
 - Every `/api/*` request must carry a per-launch token. The token is generated at startup, passed in the URL
   fragment, and kept in `sessionStorage`. It is removed from the address bar.
 - Host headers must be loopback, which blocks DNS-rebinding attacks. No CORS is configured.
@@ -139,6 +202,14 @@ defaults. The server host must be loopback (`127.0.0.1` or `localhost`); other v
 - Changing the embedding model marks every document stale and re-embeds on the next index run. Changing the
   embedding dimension is not supported without wiping `data/`.
 - Chat retrieval does not filter by source. The source filter in the API is applied after a global top-k.
+- Web lookup scrapes DuckDuckGo's HTML results page, not an API. A markup change or rate limiting (DuckDuckGo
+  sometimes answers automated clients with a challenge page) makes every search report no results or a failure.
+- Web answers use search snippets only, not full pages, so they can be incomplete or out of date.
+- The web keyword check is lexical. "The current version of our policy" asks for permission; a live question with
+  none of the keywords does not (use **Search the web: on**). Place detection for weather is also lexical: a
+  lower-case multi-word place ("san francisco") is cut to its first word, and "Paris weather" style questions
+  only work when the place is capitalised. The dialog always shows the exact text, so you can deny a bad query.
+- The search runs before the answer starts streaming (up to 8 seconds); **Stop** is not available during it.
 
 ## Tests
 
@@ -154,10 +225,11 @@ RUN_MLX=1 HF_HUB_OFFLINE=1 uv run --no-sync pytest   # adds real-model tests (mo
 run.py                  launcher: ensures uv, syncs the environment, starts the server
 config.yaml             defaults (model, embedding, ingest, retrieval, feedback, training)
 localrag/
-  api/                  FastAPI routes (chat, sources, feedback, training, models, usage)
+  api/                  FastAPI routes (chat, sources, feedback, training, models, usage, web)
   ingest/               scanner, archive reader, loaders per format, indexing pipeline
   rag/                  chunker, embedders, hybrid retriever
   llm/                  MLX engine (one thread owns the model), prompts, chat compaction
+  web/                  web lookup: intent check, permission flow, DuckDuckGo search, audit log
   train/                dataset builder, LoRA recipe, training manager and worker, probe, quality checks
   migrations/           SQLite schema
 web/                    static UI: index.html, css, js modules (no build step)

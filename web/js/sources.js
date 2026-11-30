@@ -8,6 +8,8 @@ const els = {
   list: document.getElementById("sources"),
   empty: document.getElementById("sources-empty"),
   job: document.getElementById("job-status"),
+  jobText: document.getElementById("job-text"),
+  jobPause: document.getElementById("job-pause"),
 };
 
 let pollTimer = 0;
@@ -93,21 +95,50 @@ async function removeSource(source) {
   }
 }
 
+// One line of job status from the live progress the server reports.
+function progressText(p) {
+  if (!p) return "Indexing…";
+  if (p.phase === "scanning") return `Scanning… ${p.found || 0} files found`;
+  if (p.phase === "pruning") return `Finishing: ${p.total} files checked`;
+  const state = p.state === "paused" ? "Paused" : p.state === "waiting_for_chat" ? "Waiting for chat" : "Indexing";
+  const counts = p.unchanged ? ` (${p.indexed} new or changed, ${p.unchanged} unchanged)` : "";
+  return `${state} ${p.done} of ${p.total}${counts}: ${p.current}`;
+}
+
+function showJob(job) {
+  const p = job.live_progress;
+  els.jobText.textContent = progressText(p);
+  els.jobPause.hidden = !p || p.phase !== "indexing";
+  els.jobPause.textContent = p && p.state === "paused" ? "Resume" : "Pause";
+}
+
+async function togglePause() {
+  if (trackedJobId === null) return;
+  const action = els.jobPause.textContent === "Resume" ? "resume" : "pause";
+  els.jobPause.disabled = true;
+  try {
+    await api(`/jobs/${trackedJobId}/${action}`, { method: "POST" });
+    els.jobPause.textContent = action === "pause" ? "Resume" : "Pause";
+  } catch (err) {
+    toast(errorMessage(err));
+  } finally {
+    els.jobPause.disabled = false;
+  }
+}
+
 // Poll one job until it finishes. The server has no job list endpoint yet, so track jobs we started.
 export function trackJob(jobId) {
   if (trackedJobId === jobId) return;
   clearInterval(pollTimer);
   trackedJobId = jobId;
   els.job.hidden = false;
-  els.job.textContent = "Starting indexing…";
+  els.jobText.textContent = "Starting indexing…";
+  els.jobPause.hidden = true;
   pollTimer = setInterval(async () => {
     try {
       const job = await api(`/jobs/${jobId}`);
       if (job.status === "queued" || job.status === "running") {
-        const p = job.live_progress;
-        els.job.textContent = p
-          ? `Indexing ${p.done} of ${p.total}: ${p.current}`
-          : "Indexing…";
+        showJob(job);
         await refreshSources();
         return;
       }
@@ -145,6 +176,7 @@ async function pickAndAdd(kind, button) {
 
 export function initSources() {
   els.form.addEventListener("submit", addSource);
+  els.jobPause.addEventListener("click", togglePause);
   document.getElementById("pick-folder").addEventListener("click", (e) => pickAndAdd("folder", e.currentTarget));
   document.getElementById("pick-file").addEventListener("click", (e) => pickAndAdd("file", e.currentTarget));
   refreshSources().catch((err) => toast(errorMessage(err)));

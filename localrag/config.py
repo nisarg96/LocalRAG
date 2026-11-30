@@ -34,6 +34,7 @@ class EmbeddingCfg(BaseModel):
     dim: int = 384
     backend: str = "mlx"
     batch_size: int = 32
+    batch_tokens: int = 1536      # MLX: cap on padded tokens per GPU batch (bounds peak memory); 0 = no cap
     query_prefix: str = "Represent this sentence for searching relevant passages: "
 
 
@@ -57,7 +58,8 @@ class IngestCfg(BaseModel):
     table_rows: int = 25
     max_rows_per_table: int = 50000
     max_file_mb: int = 50
-    index_pause_ms: int = 20      # pause between embedding batches while indexing; keeps the GPU/CPU free for chat
+    index_duty: float = 0.5       # share of wall time an index job may work; it sleeps the rest (1.0 = full speed)
+    index_qos: str = "utility"    # macOS thread QoS for index jobs: utility | background | default
     min_free_disk_gb: float = 2.0
     respect_gitignore: bool = True
     ocr: OcrCfg = Field(default_factory=OcrCfg)

@@ -20,12 +20,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-import sqlite_vec
+import numpy as np
 
 from localrag import db
 from localrag.config import Settings
 from localrag.ingest.archives import ArchiveLimits, ArchiveRejected, archive_kind, iter_members
 from localrag.ingest.loaders import LoadOptions, LoadSkip, Segment, load_segments, supported
+from localrag.ingest.pacing import JobCancelled, PacedEmbedder, Pacer
 from localrag.ingest.scanner import iter_files
 from localrag.rag.chunker import Piece, estimate_tokens, split_text, window_lines
 from localrag.util import now_iso, sha256_file
@@ -37,9 +38,7 @@ def is_builtin_path(path: str) -> bool:
 PIPELINE_VERSION = 3  # 2: code windows capped by token estimate; 3: loaders, archives, row/OCR metadata
 log = logging.getLogger("localrag.pipeline")
 
-
-class JobCancelled(Exception):
-    pass
+SCAN_REPORT_EVERY = 200  # files found between progress updates while scanning
 
 
 @dataclass
@@ -86,8 +85,9 @@ def build_chunks(segments: list[Segment], cfg: Any) -> list[Piece]:
 def _fit_code(lines: list[str], first_line: int, cfg: Any) -> list[Piece]:
     """Split a code window until each piece fits chunk_tokens. A single over-long line is split by characters."""
     text = "\n".join(lines)
-    if estimate_tokens(text) <= cfg.chunk_tokens:
-        return [Piece(text=text, line_start=first_line, line_end=first_line + len(lines) - 1)]
+    tokens = estimate_tokens(text)
+    if tokens <= cfg.chunk_tokens:
+        return [Piece(text=text, line_start=first_line, line_end=first_line + len(lines) - 1, tokens=tokens)]
     if len(lines) > 1:
         half = len(lines) // 2
         return (_fit_code(lines[:half], first_line, cfg)
@@ -147,14 +147,14 @@ def _write_doc(
             cur = conn.execute(
                 "INSERT INTO chunks(doc_id, ord, text, token_count, content_hash, page, line_start, line_end, "
                 "row_start, row_end, sheet, ocr) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (doc_id, ord_, piece.text, estimate_tokens(piece.text),
+                (doc_id, ord_, piece.text, piece.tokens or estimate_tokens(piece.text),
                  hashlib.sha256(piece.text.encode("utf-8")).hexdigest(),
                  piece.page, piece.line_start, piece.line_end,
                  piece.row_start, piece.row_end, piece.sheet, int(piece.ocr)),
             )
             conn.execute(
                 "INSERT INTO chunks_vec(chunk_id, embedding) VALUES (?, ?)",
-                (cur.lastrowid, sqlite_vec.serialize_float32([float(x) for x in vec])),
+                (cur.lastrowid, np.asarray(vec, dtype="<f4").tobytes()),  # = sqlite_vec.serialize_float32
             )
         conn.execute("COMMIT")
         return doc_id
@@ -194,6 +194,8 @@ def _index_blob(conn, settings: Settings, source_id: int, uri: str, rel: str, ex
         return "skipped"
     try:
         vectors = embedder.embed_docs([p.text for p in pieces])
+    except JobCancelled:
+        raise
     except Exception as exc:
         _write_doc(conn, source_id=source_id, uri=uri, rel=rel, ext=ext, loader=loader, size=size,
                    mtime_ns=mtime_ns, sha=sha, status="error",
@@ -332,9 +334,13 @@ def index_source(
     job_id: int,
     cancel: threading.Event | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
+    pacer: Pacer | None = None,
 ) -> dict[str, Any]:
+    """Index one source. `pacer` limits the job's duty cycle and handles pause and cancel; without one the
+    job runs at full speed and only honours `cancel`."""
+    pacer = pacer or Pacer(duty=1.0, cancel=cancel)
     try:
-        return _index_source(settings, source_id, embedder, job_id, cancel, progress)
+        return _index_source(settings, source_id, embedder, job_id, pacer, progress or (lambda p: None))
     except BaseException:
         # Cancelled, failed or interrupted: never leave the source stuck in 'indexing'.
         conn = db.connect(settings.db_path)
@@ -346,13 +352,41 @@ def index_source(
         raise
 
 
+def _scan(settings: Settings, src, root: Path, pacer: Pacer,
+          progress: Callable[[dict[str, Any]], None]) -> list[Path]:
+    """List the source's files, smallest first. Small files finish fast, so progress moves early, and if the
+    job is cancelled or interrupted most files are already indexed; a re-run skips them cheaply."""
+    if src["kind"] == "file":
+        return [root]
+    found: list[Path] = []
+    for path in iter_files(
+        root,
+        respect_gitignore=settings.ingest.respect_gitignore,
+        excludes=json.loads(src["exclude_json"] or "[]"),
+        includes=json.loads(src["include_json"] or "[]"),
+        skip_roots=[settings.data_dir],
+    ):
+        found.append(path)
+        if len(found) % SCAN_REPORT_EVERY == 0:
+            pacer.check()
+            progress({"phase": "scanning", "done": 0, "total": 0, "found": len(found), "current": path.name})
+    return sorted(found, key=_size)
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
 def _index_source(
     settings: Settings,
     source_id: int,
     embedder,
     job_id: int,
-    cancel: threading.Event | None = None,
-    progress: Callable[[dict[str, Any]], None] | None = None,
+    pacer: Pacer,
+    progress: Callable[[dict[str, Any]], None],
 ) -> dict[str, Any]:
     conn = db.connect(settings.db_path)
     src = conn.execute("SELECT * FROM sources WHERE id = ?", (source_id,)).fetchone()
@@ -370,39 +404,23 @@ def _index_source(
         return {"status": "unavailable", **asdict(Stats())}
 
     conn.execute("UPDATE sources SET state='indexing' WHERE id=?", (source_id,))
-    excludes = json.loads(src["exclude_json"] or "[]")
-    includes = json.loads(src["include_json"] or "[]")
-    if src["kind"] == "file":
-        files = [root]
-    else:
-        files = list(iter_files(
-            root,
-            respect_gitignore=settings.ingest.respect_gitignore,
-            excludes=excludes,
-            includes=includes,
-            skip_roots=[settings.data_dir],
-        ))
+    progress({"phase": "scanning", "done": 0, "total": 0, "found": 0, "current": root.name})
+    files = _scan(settings, src, root, pacer, progress)
+    paced = PacedEmbedder(embedder, pacer, getattr(embedder, "batch_size", 8))
 
     stats = Stats()
     total = len(files)
-    for i, path in enumerate(files, 1):
-        if cancel is not None and cancel.is_set():
-            raise JobCancelled()
-        outcome = _index_file(conn, settings, src, root, path, job_id, embedder, force)
+    for i, path in enumerate(files):
+        pacer.check()
+        # Report before the file so `current` is the file being worked on, not the one just finished.
+        progress({"phase": "indexing", "done": i, "total": total, "current": path.name, **_counts(stats)})
+        outcome = _index_file(conn, settings, src, root, path, job_id, paced, force)
         stats.scanned += 1
-        if outcome == "indexed":
-            stats.indexed += 1
-        elif outcome == "unchanged":
-            stats.unchanged += 1
-        elif outcome == "skipped":
-            stats.skipped += 1
-        else:
-            stats.errors += 1
-        if progress is not None:
-            progress({"phase": "indexing", "done": i, "total": total, "current": path.name})
-
-    if cancel is not None and cancel.is_set():
-        raise JobCancelled()
+        field = outcome if outcome in ("indexed", "unchanged", "skipped") else "errors"
+        setattr(stats, field, getattr(stats, field) + 1)
+        pacer.tick()
+    progress({"phase": "pruning", "done": total, "total": total, "current": "", **_counts(stats)})
+    pacer.check()
 
     stats.pruned = conn.execute(
         "DELETE FROM documents WHERE source_id = ? AND (last_seen_job IS NULL OR last_seen_job != ?)",
@@ -410,6 +428,11 @@ def _index_source(
     ).rowcount
     conn.execute("UPDATE sources SET state='ready', last_indexed_at=? WHERE id=?", (now_iso(), source_id))
     return {"status": "ready", **asdict(stats)}
+
+
+def _counts(stats: Stats) -> dict[str, int]:
+    return {"indexed": stats.indexed, "unchanged": stats.unchanged, "skipped": stats.skipped,
+            "errors": stats.errors}
 
 
 def write_text_document(settings: Settings, source_id: int, uri: str, name: str, text: str, embedder) -> str:

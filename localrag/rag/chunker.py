@@ -26,6 +26,7 @@ class Piece:
     row_end: int | None = None
     sheet: str | None = None
     ocr: bool = False
+    tokens: int | None = None   # estimate_tokens(text) when already computed by the chunker
 
 
 def split_text(text: str, max_tokens: int, overlap_tokens: int) -> list[str]:

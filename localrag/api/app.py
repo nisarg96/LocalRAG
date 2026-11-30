@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -15,6 +16,7 @@ from localrag import db
 from localrag.api import routes_chat, routes_feedback, routes_models, routes_pick, routes_sources, routes_train, routes_usage
 from localrag.config import ROOT, Settings
 from localrag.errors import install_handlers
+from localrag.ingest.pacing import set_thread_qos
 from localrag.llm.engine import FakeEngine, MlxEngine
 from localrag.offline import cache_dir_for_embedder, write_marker
 from localrag.train.manager import TrainManager
@@ -40,8 +42,7 @@ def create_app(
         if app.state.engine is None:
             app.state.engine = MlxEngine(settings.model.id, settings.model.cache_limit_gb)
         if app.state.embedder is None:
-            app.state.embedder = make_embedder(settings.embedding, cache_dir=str(cache_dir_for_embedder(settings.data_dir)),
-                                               pause_ms=settings.ingest.index_pause_ms)
+            app.state.embedder = make_embedder(settings.embedding, cache_dir=str(cache_dir_for_embedder(settings.data_dir)))
         if load_model and not isinstance(app.state.engine, FakeEngine):
             # Keep a reference: asyncio holds tasks weakly and may collect a fire-and-forget one mid-run.
             app.state.load_task = asyncio.create_task(_load_model(app))
@@ -51,6 +52,7 @@ def create_app(
             event.set()
         app.state.train.shutdown()
         app.state.engine.shutdown()
+        app.state.index_executor.shutdown(wait=False)
 
     app = FastAPI(title="LocalRAG", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
@@ -58,10 +60,15 @@ def create_app(
     app.state.engine = engine
     app.state.embedder = embedder
     app.state.cancels = {}          # "msg:<id>" / "job:<id>" -> threading.Event
+    app.state.pacers = {}           # job_id -> Pacer (pause/resume, live state)
     app.state.job_progress = {}     # job_id -> latest progress dict
     app.state.current_job_id = None  # set while an index job holds the heavy-job slot
     app.state.index_lock = asyncio.Lock()
     app.state.heavy = threading.Lock()   # one heavy job (index or train) at a time
+    # Index jobs run on their own thread at a lower QoS (utility by default). Its own pool, so the lowered
+    # QoS never leaks into the default executor that chat retrieval uses.
+    app.state.index_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="localrag-index",
+                                                  initializer=set_thread_qos, initargs=(settings.ingest.index_qos,))
     app.state.background: set[asyncio.Task] = set()  # strong refs to fire-and-forget tasks (asyncio holds them weakly)
     app.state.train = TrainManager(settings, app.state.heavy)
     install_handlers(app)

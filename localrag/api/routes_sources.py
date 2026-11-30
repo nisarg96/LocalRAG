@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import threading
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 from localrag import db
 from localrag.config import ROOT
 from localrag.errors import AppError
+from localrag.ingest.pacing import Pacer
 from localrag.ingest.pipeline import JobCancelled, index_source
 from localrag.security import is_forbidden_source
 from localrag.util import now_iso
@@ -115,7 +117,11 @@ def get_job(job_id: int, request: Request) -> dict[str, Any]:
     if row is None:
         raise AppError("NOT_FOUND", 404, "job not found")
     job = dict(row)
-    job["live_progress"] = request.app.state.job_progress.get(job_id)
+    live = request.app.state.job_progress.get(job_id)
+    pacer = request.app.state.pacers.get(job_id)
+    if live is not None and pacer is not None:
+        live = {**live, "state": pacer.state if not pacer.paused else "paused"}
+    job["live_progress"] = live
     return job
 
 
@@ -126,6 +132,30 @@ def cancel_job(job_id: int, request: Request) -> dict[str, Any]:
         raise AppError("NOT_FOUND", 404, "job is not running")
     event.set()
     return {"job_id": job_id, "cancelling": True}
+
+
+@router.post("/jobs/{job_id}/pause", status_code=202)
+def pause_job(job_id: int, request: Request) -> dict[str, Any]:
+    _pacer(request, job_id).pause()
+    return {"job_id": job_id, "paused": True}
+
+
+@router.post("/jobs/{job_id}/resume", status_code=202)
+def resume_job(job_id: int, request: Request) -> dict[str, Any]:
+    _pacer(request, job_id).resume()
+    return {"job_id": job_id, "paused": False}
+
+
+def _pacer(request: Request, job_id: int) -> Pacer:
+    pacer = request.app.state.pacers.get(job_id)
+    if pacer is None:
+        raise AppError("NOT_FOUND", 404, "job is not running")
+    return pacer
+
+
+def _chat_generating(app) -> bool:
+    # Called from the index thread; tuple() copies the keys in one step so a concurrent insert cannot break it.
+    return any(k.startswith("msg:") for k in tuple(app.state.cancels))
 
 
 async def start_index_job(app, source_ids: list[int] | None) -> int:
@@ -149,6 +179,9 @@ async def start_index_job(app, source_ids: list[int] | None) -> int:
     job_id = cur.lastrowid
     cancel = threading.Event()
     app.state.cancels[f"job:{job_id}"] = cancel
+    # Chat has priority: the job waits while an answer is being generated, so tokens stream at full speed.
+    app.state.pacers[job_id] = Pacer(duty=app.state.settings.ingest.index_duty, cancel=cancel,
+                                     yield_to=functools.partial(_chat_generating, app))
     task = asyncio.create_task(_run_index_job(app, job_id, source_ids, cancel))
     app.state.background.add(task)  # held until done; a collected task would leave the job 'running' forever
     task.add_done_callback(app.state.background.discard)
@@ -169,10 +202,11 @@ async def _run_index_job(app, job_id: int, source_ids: list[int] | None, cancel:
 
         try:
             ids = source_ids or [r["id"] for r in conn.execute("SELECT id FROM sources WHERE enabled = 1 AND path NOT LIKE 'localrag://%'")]
+            loop = asyncio.get_running_loop()
             for sid in ids:
-                summary[str(sid)] = await asyncio.to_thread(
-                    index_source, settings, sid, app.state.embedder, job_id, cancel, progress
-                )
+                summary[str(sid)] = await loop.run_in_executor(app.state.index_executor, functools.partial(
+                    index_source, settings, sid, app.state.embedder, job_id, cancel, progress,
+                    pacer=app.state.pacers[job_id]))
         except JobCancelled:
             status = "cancelled"
         except Exception as exc:  # noqa: BLE001 - recorded on the job row
@@ -184,6 +218,7 @@ async def _run_index_job(app, job_id: int, source_ids: list[int] | None, cancel:
                 (status, error, json.dumps(summary), now_iso(), job_id),
             )
             app.state.cancels.pop(f"job:{job_id}", None)
+            app.state.pacers.pop(job_id, None)
             app.state.job_progress.pop(job_id, None)
             app.state.current_job_id = None
             app.state.heavy.release()

@@ -54,6 +54,10 @@ Use **Choose folder…** or **Choose file…** in the sidebar, or paste a path a
 - Zip and tar archives are indexed member by member. Archives inside archives are expanded one level.
 - Each source can be **Reindexed** or **Removed**. Removing a source never deletes files on disk.
 - Changes to files are picked up on reindex. Unchanged files are skipped.
+- Indexing runs in the background so the Mac stays responsive. It uses a lower-priority thread, works at most half
+  the time (`ingest.index_duty` in `config.yaml`; 1.0 = full speed), and waits while a chat answer is being
+  generated. **Pause** and **Resume** appear next to the progress line. A cancelled or interrupted run resumes
+  where it stopped, because files already indexed are skipped.
 
 ## Feedback and training
 

@@ -25,7 +25,8 @@
           <input id="source-path" type="text" placeholder="or paste a path" aria-label="Path to index">
           <button type="submit" class="btn">Add</button>
         </form>
-        <div id="job-status" class="job-status" hidden></div>
+        <div id="job-status" class="job-status" hidden><span id="job-text"></span>
+          <button id="job-pause" class="btn btn-small" type="button" hidden>Pause</button></div>
         <ul id="sources" class="list"></ul>
         <p id="sources-empty" class="empty-note" hidden>No sources yet. Add a folder to index it.</p>
         <details id="corrections" class="sources-note" hidden>

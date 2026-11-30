@@ -139,8 +139,9 @@ defaults. The server host must be loopback (`127.0.0.1` or `localhost`); other v
 ## Tests
 
 ```bash
-uv run pytest                                    # fast suite (no model needed)
-RUN_MLX=1 HF_HUB_OFFLINE=1 uv run pytest         # adds real-model tests (model must be cached)
+uv sync --extra dev                              # install pytest (dev extra)
+uv run --no-sync pytest                          # fast suite (no model needed)
+RUN_MLX=1 HF_HUB_OFFLINE=1 uv run --no-sync pytest   # adds real-model tests (model must be cached)
 ```
 
 ## Project layout

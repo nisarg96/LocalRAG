@@ -57,6 +57,7 @@ class IngestCfg(BaseModel):
     table_rows: int = 25
     max_rows_per_table: int = 50000
     max_file_mb: int = 50
+    index_pause_ms: int = 20      # pause between embedding batches while indexing; keeps the GPU/CPU free for chat
     min_free_disk_gb: float = 2.0
     respect_gitignore: bool = True
     ocr: OcrCfg = Field(default_factory=OcrCfg)

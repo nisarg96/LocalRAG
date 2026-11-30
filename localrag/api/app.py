@@ -40,7 +40,8 @@ def create_app(
         if app.state.engine is None:
             app.state.engine = MlxEngine(settings.model.id, settings.model.cache_limit_gb)
         if app.state.embedder is None:
-            app.state.embedder = make_embedder(settings.embedding, cache_dir=str(cache_dir_for_embedder(settings.data_dir)))
+            app.state.embedder = make_embedder(settings.embedding, cache_dir=str(cache_dir_for_embedder(settings.data_dir)),
+                                               pause_ms=settings.ingest.index_pause_ms)
         if load_model and not isinstance(app.state.engine, FakeEngine):
             # Keep a reference: asyncio holds tasks weakly and may collect a fire-and-forget one mid-run.
             app.state.load_task = asyncio.create_task(_load_model(app))

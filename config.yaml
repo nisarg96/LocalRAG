@@ -17,7 +17,7 @@ embedding:
   id: BAAI/bge-small-en-v1.5
   dim: 384
   backend: mlx              # mlx (GPU, default) | fastembed (CPU ONNX, same vectors, slower)
-  batch_size: 32
+  batch_size: 8             # chunks per GPU batch; 8 keeps peak MLX memory near 1 GB (64 peaked near 1.7 GB)
   query_prefix: "Represent this sentence for searching relevant passages: "
 
 ingest:
@@ -28,6 +28,7 @@ ingest:
   table_rows: 25
   max_rows_per_table: 50000
   max_file_mb: 50
+  index_pause_ms: 20        # pause between embedding batches while indexing (0 = full speed)
   min_free_disk_gb: 2
   respect_gitignore: true
   ocr:

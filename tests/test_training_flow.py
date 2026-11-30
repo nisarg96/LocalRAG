@@ -2,7 +2,7 @@ import json
 import threading
 
 from localrag import db
-from localrag.config import load_settings
+from localrag.config import Settings
 from localrag.train import dataset
 from localrag.train.manager import TrainManager
 from localrag.train.recipe import iters_for, profile_for
@@ -132,7 +132,7 @@ def test_gate_requires_validation_improvement(settings, tmp_path):
 
 
 def test_recipe_iters_clamped_and_profile_auto():
-    s = load_settings()
+    s = Settings()  # defaults, not data/config.local.yaml (which the user may override)
     p = profile_for(s)
     assert p.num_layers == 16
     assert iters_for(1, 2, p) == p.min_iters

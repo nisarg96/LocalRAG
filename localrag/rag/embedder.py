@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
+import time
 from typing import Protocol
 
 import numpy as np
@@ -83,11 +84,13 @@ class MlxEmbedder:
     check on 24 chunks), so existing indexes stay valid. Roughly 5x faster than CPU ONNX on the test machine.
     """
 
-    def __init__(self, model_id: str, dim: int, batch_size: int, query_prefix: str):
+    def __init__(self, model_id: str, dim: int, batch_size: int, query_prefix: str, pause_s: float = 0.0):
         self.model_id = model_id
         self.dim = dim
         self.batch_size = batch_size
         self.query_prefix = query_prefix
+        # Indexing only: pause between batches so the GPU stays free for chat and the rest of the machine.
+        self.pause_s = pause_s
         self._model = None
         self._tok = None
         self._lock = threading.Lock()   # the indexer and chat retrieval share one model
@@ -99,7 +102,7 @@ class MlxEmbedder:
             self._model, self._tok = load(self.model_id)
         return self._model, self._tok
 
-    def _encode(self, texts: list[str]) -> np.ndarray:
+    def _encode(self, texts: list[str], throttle: bool = False) -> np.ndarray:
         import mlx.core as mx
 
         out = np.zeros((len(texts), self.dim), dtype=np.float32)
@@ -119,6 +122,10 @@ class MlxEmbedder:
                 cls = cls / mx.sqrt(mx.sum(cls * cls, axis=1, keepdims=True))
                 mx.eval(cls)
                 out[idx] = np.array(cls, dtype=np.float32)
+                if throttle:
+                    mx.clear_cache()  # hand back the batch's GPU buffers before the next one
+                    if self.pause_s:
+                        time.sleep(self.pause_s)
         return self._check(out)
 
     def _check(self, arr: np.ndarray) -> np.ndarray:
@@ -129,7 +136,7 @@ class MlxEmbedder:
     def embed_docs(self, texts: list[str]) -> np.ndarray:
         if not texts:
             return np.zeros((0, self.dim), dtype=np.float32)
-        return self._encode(texts)
+        return self._encode(texts, throttle=True)
 
     def embed_query(self, text: str) -> np.ndarray:
         return self._encode([self.query_prefix + text])[0]
@@ -138,14 +145,14 @@ class MlxEmbedder:
 MLX_MODEL_FOR = {"BAAI/bge-small-en-v1.5": "mlx-community/bge-small-en-v1.5-bf16"}
 
 
-def make_embedder(cfg, cache_dir: str | None = None) -> Embedder:
+def make_embedder(cfg, cache_dir: str | None = None, pause_ms: int = 0) -> Embedder:
     if cfg.backend == "hash":
         return HashEmbedder(cfg.dim)
     if cfg.backend == "mlx":
         model = MLX_MODEL_FOR.get(cfg.id)
         if model is None:
             raise ValueError(f"no MLX conversion configured for {cfg.id}; use backend: fastembed")
-        return MlxEmbedder(model, cfg.dim, max(cfg.batch_size, 64), cfg.query_prefix)
+        return MlxEmbedder(model, cfg.dim, cfg.batch_size, cfg.query_prefix, pause_s=pause_ms / 1000)
     if cfg.backend == "fastembed":
         return FastEmbedEmbedder(cfg.id, cfg.dim, cfg.batch_size, cfg.query_prefix, cache_dir=cache_dir)
     raise ValueError(f"unknown embedding backend: {cfg.backend}")

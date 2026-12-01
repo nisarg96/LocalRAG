@@ -321,8 +321,7 @@ def delete_chat(chat_id: str, request: Request) -> Response:
     conn = db.connect(app.state.settings.db_path)
     if not conn.execute("SELECT 1 FROM chats WHERE id = ?", (chat_id,)).fetchone():
         raise AppError("NOT_FOUND", 404, "chat not found")
-    streaming = conn.execute("SELECT id FROM messages WHERE chat_id = ? AND status = 'streaming'", (chat_id,)).fetchall()
-    if streaming or any(k.startswith("msg:") and any(r["id"] == k[4:] for r in streaming) for k in app.state.cancels):
+    if conn.execute("SELECT 1 FROM messages WHERE chat_id = ? AND status = 'streaming'", (chat_id,)).fetchone():
         raise AppError("JOB_RUNNING", 409, "a reply in this chat is still streaming")
     conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
     return Response(status_code=204)

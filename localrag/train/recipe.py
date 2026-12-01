@@ -23,6 +23,23 @@ def profile_for(settings: Settings) -> TrainProfile:
     return tc.profiles[name]
 
 
+_UNLOAD_ALWAYS = {"always", "true", "yes", "on"}
+_UNLOAD_NEVER = {"never", "false", "no", "off"}
+_MODEL_SIZE_B = re.compile(r"(?<![0-9.])(\d+(?:\.\d+)?)B\b", re.IGNORECASE)
+
+
+def should_unload(settings: Settings) -> bool:
+    """Whether the chat model is released while training runs. Training loads its own copy of the model.
+    "auto" releases it only for models of 7B parameters or more."""
+    mode = str(settings.model.unload_during_training).strip().lower()
+    if mode in _UNLOAD_ALWAYS:
+        return True
+    if mode in _UNLOAD_NEVER:
+        return False
+    m = _MODEL_SIZE_B.search(settings.model.id)
+    return m is not None and float(m.group(1)) >= 7
+
+
 def batch_size_for(profile: TrainProfile) -> int:
     return 1 if profile.max_seq_length > 4096 or profile.num_layers <= 8 else 2
 

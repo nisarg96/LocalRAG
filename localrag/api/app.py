@@ -19,6 +19,7 @@ from localrag.errors import install_handlers
 from localrag.ingest.pacing import set_thread_qos
 from localrag.llm.engine import FakeEngine, MlxEngine
 from localrag.offline import cache_dir_for_embedder
+from localrag.train import recipe
 from localrag.train.manager import TrainManager
 from localrag.rag.embedder import make_embedder
 from localrag.security import LocalOnlyMiddleware
@@ -59,6 +60,7 @@ def create_app(
             app.state.engine = MlxEngine(settings.model.id, settings.model.cache_limit_gb)
         if app.state.embedder is None:
             app.state.embedder = make_embedder(settings.embedding, cache_dir=str(cache_dir_for_embedder(settings.data_dir)))
+        _register_train_hooks(app, asyncio.get_running_loop())
         if load_model and not isinstance(app.state.engine, FakeEngine):
             # Keep a reference: asyncio holds tasks weakly and may collect a fire-and-forget one mid-run.
             app.state.load_task = asyncio.create_task(_load_model(app))
@@ -132,6 +134,31 @@ def create_app(
         return FileResponse(WEB_DIR / "index.html", headers={**NO_CACHE, "Content-Security-Policy": CSP})
 
     return app
+
+
+def _register_train_hooks(app: FastAPI, loop: asyncio.AbstractEventLoop) -> None:
+    """Training loads its own copy of the model (and probe subprocesses load more), so the chat model is released
+    while a job runs when config says so, and loaded again with the active adapter once the job ends."""
+    settings = app.state.settings
+
+    def before() -> bool:
+        if not recipe.should_unload(settings) or app.state.engine.state.state != "ready":
+            return False
+        asyncio.run_coroutine_threadsafe(app.state.engine.unload(), loop).result(timeout=120)
+        return True
+
+    def after(unloaded: bool) -> None:
+        if not unloaded:
+            return
+        row = db.connect(settings.db_path).execute("SELECT version, path FROM adapters WHERE is_active = 1").fetchone()
+        try:
+            asyncio.run_coroutine_threadsafe(
+                app.state.engine.load(adapter_path=row["path"] if row else None,
+                                      adapter=row["version"] if row else None), loop).result(timeout=1800)
+        except Exception:  # the engine is left in state "error", and the model panel can retry
+            log.exception("could not reload the chat model after training")
+
+    app.state.train.set_engine_hooks(before, after)
 
 
 def _recover_jobs(settings: Settings) -> None:

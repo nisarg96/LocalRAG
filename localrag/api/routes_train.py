@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 
 from localrag import db
+from localrag.api import routes_models
 from localrag.errors import AppError
 from localrag.train.manager import adapters_dir
 
@@ -98,6 +99,9 @@ async def activate(body: ActivateIn, request: Request) -> dict[str, Any]:
     s = app.state.settings
     if app.state.train.running:
         raise AppError("JOB_RUNNING", 409, "cannot switch adapters during training")
+    reason = routes_models._busy(app)
+    if reason:
+        raise AppError("JOB_RUNNING", 409, f"cannot switch adapters: {reason}")
     conn = db.connect(s.db_path)
     previous = conn.execute("SELECT version, path FROM adapters WHERE is_active = 1").fetchone()
     if body.version is None:

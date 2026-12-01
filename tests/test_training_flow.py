@@ -319,3 +319,11 @@ def test_tokenizer_follows_a_model_switch(settings, monkeypatch):
     assert mgr.tokenizer() == f"tok:{settings.model.id}"
     settings.model.id = "mlx-community/Llama-3.2-3B-Instruct-4bit"
     assert mgr.tokenizer() == "tok:mlx-community/Llama-3.2-3B-Instruct-4bit"
+
+
+def test_activation_refused_while_model_is_loading(client, monkeypatch):
+    from localrag.api import routes_models
+
+    monkeypatch.setattr(routes_models, "_busy", lambda app: "a model is loading")
+    r = client.post("/api/adapters/activate", json={"version": None}, headers=HEADERS)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "JOB_RUNNING"

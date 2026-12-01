@@ -409,6 +409,11 @@ def _index_source(
         from localrag import corrections
 
         return corrections.sync(settings, embedder)
+    if force:
+        # The built-in corrections source is not part of a default index run, so re-embed it here too.
+        from localrag import corrections
+
+        corrections.sync(settings, embedder)
 
     if not root.exists() or not os.access(root, os.R_OK):
         conn.execute("UPDATE sources SET state='unavailable' WHERE id=?", (source_id,))

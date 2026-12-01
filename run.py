@@ -18,8 +18,13 @@ def ensure_uv() -> str:
     if uv:
         return uv
     print("uv not found; installing it into the user site (one time)...")
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "--user", "uv"])
-    uv = shutil.which("uv")
+    try:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "--user", "uv"])
+    except (OSError, subprocess.CalledProcessError):
+        # e.g. an externally managed Python (PEP 668) refuses --user installs.
+        uv = None
+    else:
+        uv = shutil.which("uv")
     if not uv:
         sys.exit("Could not install uv. Install it manually: https://docs.astral.sh/uv/")
     return uv

@@ -10,15 +10,27 @@ const els = {
 };
 
 let pollTimer = 0;
+let lastRunning = false;
 let onChanged = () => {};
 export function onTrainingChanged(fn) { onChanged = fn; }
 
 const fmt = (v) => (typeof v === "number" ? v.toFixed(2) : "–");
 
 export async function refreshTraining() {
-  const [preview, status, adapters] = await Promise.all([
-    api("/train/preview"), api("/train/status"), api("/adapters"),
-  ]);
+  let preview, status, adapters;
+  try {
+    [preview, status, adapters] = await Promise.all([
+      api("/train/preview"), api("/train/status"), api("/adapters"),
+    ]);
+  } catch (err) {
+    // A failed poll must not stop a run that is still going; keep polling while the last known state was running.
+    if (lastRunning) {
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(() => refreshTraining().catch(() => {}), 2000);
+    }
+    throw err;
+  }
+  lastRunning = Boolean(status.running);
   renderSummary(preview, status);
   renderAdapters(adapters);
   clearTimeout(pollTimer);
@@ -54,11 +66,11 @@ function renderAdapters(data) {
     const details = m.base_val_loss !== undefined && m.best_val_loss !== undefined && m.best_val_loss !== null
       ? `val ${fmt(m.base_val_loss)} → ${fmt(m.best_val_loss)}` : (a.error || "");
     const actions = el("div", { class: "row-actions" },
-      !a.active && a.status !== "training"
+      !a.active && (a.version === "v000" || a.status === "ready" || a.status === "rejected")
         ? el("button", { class: "btn btn-small", type: "button", text: "Activate",
             onclick: () => activate(a.version === "v000" ? null : a.version) })
         : null,
-      a.version !== "v000" && !a.active && a.status !== "training"
+      a.version !== "v000" && !a.active && a.status !== "training" && a.status !== "evaluating"
         ? el("button", { class: "btn btn-small", type: "button", text: "Delete",
             onclick: () => remove(a.version) })
         : null,

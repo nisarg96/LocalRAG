@@ -1,4 +1,4 @@
-"""DOCX loader (python-docx): paragraphs and tables in document order."""
+"""DOCX loader (python-docx): all paragraphs, then all table rows (tables are not interleaved in place)."""
 from __future__ import annotations
 
 import io

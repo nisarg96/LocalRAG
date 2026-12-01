@@ -81,3 +81,13 @@ training:
   anchor_ratio_refusal: 0.2
   anchor_ratio_self: 0.2
   seed: 0
+
+agent:
+  backend: mlx              # mlx | openai (local OpenAI-compatible server only; hosted providers are not enabled)
+  default_mode: manual      # plan | manual | auto
+  project_root: ""          # empty = this repository
+  max_steps: 10
+  max_tokens: 900
+  temperature: 0.1
+  openai_base_url: http://127.0.0.1:11434/v1
+  openai_model: qwen2.5-coder:7b

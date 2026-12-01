@@ -1,4 +1,10 @@
+import hashlib
+import os
+import threading
+import zipfile
+
 import pymupdf
+import pytest
 
 from localrag import db
 from localrag.config import Settings
@@ -38,6 +44,12 @@ def _run(settings, sid, job_id, cancel=None):
 def _docs(settings):
     conn = db.connect(settings.db_path)
     return {r["rel_path"]: (r["status"], r["reason"]) for r in conn.execute("SELECT * FROM documents")}
+
+
+def _stored_sha256(settings, rel_path):
+    conn = db.connect(settings.db_path)
+    row = conn.execute("SELECT sha256 FROM documents WHERE rel_path = ?", (rel_path,)).fetchone()
+    return row["sha256"] if row else None
 
 
 def test_first_index_indexes_supported_files_only(settings, docs_dir, job_id):
@@ -191,3 +203,80 @@ def test_prompt_budget_uses_supplied_tokenizer_count():
     estimate = pack_sources(hits, 45)
     strict = pack_sources(hits, 45, count=lambda t: len(t) // 2)  # a tokenizer that counts more per char
     assert len(strict) < len(estimate)
+
+
+def _new_job(settings):
+    return db.connect(settings.db_path).execute(
+        "INSERT INTO jobs(kind, status, created_at) VALUES ('index','running','now')").lastrowid
+
+
+def _zip(path, members):
+    with zipfile.ZipFile(path, "w") as z:
+        for name, body in members.items():
+            z.writestr(name, body)
+
+
+class TripEmbedder(HashEmbedder):
+    """Sets the cancel event after the Nth embed call returns (simulates cancel mid-archive)."""
+
+    def __init__(self, cancel, trip_at):
+        super().__init__(384)
+        self.cancel, self.trip_at, self.n = cancel, trip_at, 0
+
+    def embed_docs(self, texts):
+        out = super().embed_docs(texts)
+        self.n += 1
+        if self.n == self.trip_at:
+            self.cancel.set()
+        return out
+
+
+def test_archive_cancelled_midway_is_reexpanded_on_next_run(settings, docs_dir):
+    sid = _add_source(settings, docs_dir)
+    _zip(docs_dir / "pack.zip", {"a.md": "alpha policy text", "b.md": "bravo policy text",
+                                 "c.md": "charlie policy text"})
+    index_source(settings, sid, HashEmbedder(384), _new_job(settings))
+    _zip(docs_dir / "pack.zip", {"a.md": "alpha policy changed", "b.md": "bravo policy text",
+                                 "c.md": "charlie policy text"})
+    cancel = threading.Event()
+    with pytest.raises(JobCancelled):
+        index_source(settings, sid, TripEmbedder(cancel, trip_at=2), _new_job(settings), cancel)
+    index_source(settings, sid, HashEmbedder(384), _new_job(settings))
+    assert {"pack.zip!/a.md", "pack.zip!/b.md", "pack.zip!/c.md"} <= _docs(settings).keys()
+    assert _stored_sha256(settings, "pack.zip!/a.md") == hashlib.sha256(b"alpha policy changed").hexdigest()
+    stats = index_source(settings, sid, HashEmbedder(384), _new_job(settings))
+    assert stats["unchanged"] >= 1
+
+
+def test_unreadable_subfolder_documents_survive_rerun(settings, docs_dir):
+    if os.geteuid() == 0:
+        pytest.skip("root can read chmod 000 folders")
+    sid = _add_source(settings, docs_dir)
+    (docs_dir / "sub").mkdir()
+    (docs_dir / "sub" / "x.md").write_text("hidden text about refunds", encoding="utf-8")
+    (docs_dir / "top.md").write_text("top level text", encoding="utf-8")
+    index_source(settings, sid, HashEmbedder(384), _new_job(settings))
+    assert "sub/x.md" in _docs(settings)
+    os.chmod(docs_dir / "sub", 0)
+    try:
+        stats = index_source(settings, sid, HashEmbedder(384), _new_job(settings))
+    finally:
+        os.chmod(docs_dir / "sub", 0o755)
+    assert "sub/x.md" in _docs(settings)
+    assert stats["pruned"] == 0
+
+
+def test_corrupt_archive_does_not_stop_the_job(settings, docs_dir, job_id):
+    import io as _io
+
+    buf = _io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as z:
+        z.writestr("good.md", "good member text")
+        z.writestr("bad.md", "hello world payload")
+    (docs_dir / "pack.zip").write_bytes(buf.getvalue().replace(b"hello world payload", b"jello world payload"))
+    (docs_dir / "notes.md").write_text("# Notes\n\nsome notes", encoding="utf-8")
+    sid = _add_source(settings, docs_dir)
+    _run(settings, sid, job_id)
+    docs = _docs(settings)
+    assert docs["notes.md"][0] == "indexed"
+    assert docs["pack.zip!/good.md"][0] == "indexed"

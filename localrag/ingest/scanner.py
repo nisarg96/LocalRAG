@@ -42,16 +42,23 @@ def iter_files(
     excludes: Sequence[str] = (),
     includes: Sequence[str] = (),
     skip_roots: Sequence[Path] = (),
+    errors: list[str] | None = None,
 ) -> Iterator[Path]:
     """Yield indexable files under root.
 
     includes: if non-empty, only files whose relative path or name matches one of these globs.
     skip_roots: directories never entered (used to keep the app's own data dir out of the index).
+    errors: folders that could not be listed are appended here.
     """
     root = root.resolve()
     spec = _gitignore_spec(root) if respect_gitignore else None
     skip_real = [os.path.realpath(r) for r in skip_roots]
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+
+    def _on_error(exc: OSError) -> None:
+        if errors is not None:
+            errors.append(getattr(exc, "filename", None) or str(exc))
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_on_error):
         dirnames[:] = sorted(
             d for d in dirnames
             if d not in SKIP_DIRS and not d.startswith(".")

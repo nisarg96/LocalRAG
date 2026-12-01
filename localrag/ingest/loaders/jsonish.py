@@ -7,6 +7,9 @@ from typing import Any
 
 from localrag.ingest.loaders import LoadSkip, Segment, decode_text
 
+MAX_OUTPUT_RATIO = 50          # flattened text may be at most 50x the input size ...
+MIN_OUTPUT_BUDGET = 1_000_000  # ... with a floor so small files with long key paths still load
+
 
 def _flatten(obj: Any, path: str) -> Iterator[str]:
     if isinstance(obj, dict):
@@ -29,7 +32,14 @@ def load_structured(ext: str, data: bytes) -> list[Segment]:
         import yaml
 
         obj = yaml.safe_load(text)
-    lines = list(_flatten(obj, ""))
+    budget = max(MIN_OUTPUT_BUDGET, MAX_OUTPUT_RATIO * len(data))
+    lines: list[str] = []
+    used = 0
+    for line in _flatten(obj, ""):
+        used += len(line) + 1
+        if used > budget:
+            raise LoadSkip("structured data expands too much (YAML aliases?)")
+        lines.append(line)
     if not lines:
         raise LoadSkip("no values")
     return [Segment(text="\n".join(lines))]

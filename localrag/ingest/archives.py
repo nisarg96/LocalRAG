@@ -2,14 +2,17 @@
 
 Guards: member count, total uncompressed size, zip compression ratio, zip-slip and absolute paths,
 encrypted zip members, and tar links/devices. Nested archives are not expanded (depth 1 only).
-An archive that trips a whole-archive guard is rejected with ArchiveRejected.
+An archive that trips a whole-archive guard is rejected with ArchiveRejected. A damaged member is skipped;
+a damaged archive is rejected.
 """
 from __future__ import annotations
 
 import io
+import lzma
 import re
 import tarfile
 import zipfile
+import zlib
 from dataclasses import dataclass
 
 MB = 1024 * 1024
@@ -54,11 +57,15 @@ def safe_member_name(name: str) -> str | None:
 
 def iter_members(name: str, data: bytes, limits: ArchiveLimits) -> list[tuple[str, bytes]]:
     kind = archive_kind(name)
-    if kind == "zip":
-        return _zip_members(data, limits)
-    if kind == "tar":
+    if kind is None:
+        raise ArchiveRejected("not an archive")
+    try:
+        if kind == "zip":
+            return _zip_members(data, limits)
         return _tar_members(data, limits)
-    raise ArchiveRejected("not an archive")
+    except (zipfile.BadZipFile, tarfile.TarError, EOFError, zlib.error, lzma.LZMAError,
+            NotImplementedError, OSError) as exc:
+        raise ArchiveRejected("corrupt archive") from exc  # backstop; ArchiveRejected itself passes through
 
 
 def _check_totals(count: int, total: int, limits: ArchiveLimits) -> None:
@@ -85,8 +92,11 @@ def _zip_members(data: bytes, limits: ArchiveLimits) -> list[tuple[str, bytes]]:
             safe = safe_member_name(info.filename)
             if safe is None:
                 continue
-            with zf.open(info) as fh:
-                body = fh.read(limits.max_member_mb * MB + 1)
+            try:
+                with zf.open(info) as fh:
+                    body = fh.read(limits.max_member_mb * MB + 1)
+            except (zipfile.BadZipFile, EOFError, NotImplementedError, zlib.error, OSError):
+                continue  # one damaged or unsupported member is skipped; the rest of the archive is still read
             if len(body) > limits.max_member_mb * MB:
                 continue
             out.append((safe, body))
@@ -99,15 +109,22 @@ def _tar_members(data: bytes, limits: ArchiveLimits) -> list[tuple[str, bytes]]:
     except tarfile.TarError as exc:
         raise ArchiveRejected("corrupt tar") from exc
     with tf:
-        files = [m for m in tf.getmembers() if m.isfile()]
+        try:
+            files = [m for m in tf.getmembers() if m.isfile()]
+        except (tarfile.TarError, EOFError, zlib.error, lzma.LZMAError, OSError) as exc:
+            raise ArchiveRejected("corrupt tar") from exc
         _check_totals(len(files), sum(m.size for m in files), limits)
         out: list[tuple[str, bytes]] = []
         for member in files:
             safe = safe_member_name(member.name)
             if safe is None or member.size > limits.max_member_mb * MB:
                 continue
-            fh = tf.extractfile(member)
-            if fh is None:
-                continue
-            out.append((safe, fh.read()))
+            try:
+                fh = tf.extractfile(member)
+                if fh is None:
+                    continue
+                body = fh.read()
+            except (tarfile.TarError, EOFError, zlib.error, lzma.LZMAError, OSError):
+                continue  # one damaged member is skipped
+            out.append((safe, body))
         return out

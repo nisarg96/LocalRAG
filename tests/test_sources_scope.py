@@ -78,3 +78,35 @@ def test_pick_returns_path_or_none_on_cancel(client, monkeypatch):
     monkeypatch.setattr(routes_pick.subprocess, "run", lambda *a, **k: Cancel())
     assert client.post("/api/pick?kind=file", headers=HEADERS).json() == {"path": None}
     assert client.post("/api/pick?kind=bogus", headers=HEADERS).status_code == 422
+
+
+def test_add_source_refused_by_busy_job_leaves_no_row(client, settings, docs_dir):
+    client.app.state.heavy.acquire()
+    try:
+        r = client.post("/api/sources", json={"path": str(docs_dir), "index_now": True}, headers=HEADERS)
+    finally:
+        client.app.state.heavy.release()
+    assert r.status_code == 409 and r.json()["error"]["code"] == "JOB_RUNNING"
+    conn = db.connect(settings.db_path)
+    left = conn.execute("SELECT COUNT(*) FROM sources WHERE path NOT LIKE 'localrag://%'").fetchone()[0]
+    assert left == 0
+    r = client.post("/api/sources", json={"path": str(docs_dir), "index_now": False}, headers=HEADERS)
+    assert r.status_code == 201
+
+
+def test_credential_folders_are_not_sources(tmp_path):
+    import os
+
+    from localrag.security import is_forbidden_source
+
+    for p in ("~/.ssh", "~/.ssh/keys", "~/.gnupg", "~/.aws", "~/Library/Keychains"):
+        assert is_forbidden_source(os.path.expanduser(p), str(tmp_path / "data"), str(tmp_path / "proj")) is not None
+
+
+def test_ordinary_home_folder_is_allowed(tmp_path):
+    import os
+
+    from localrag.security import is_forbidden_source
+
+    assert is_forbidden_source(os.path.expanduser("~/Documents"), str(tmp_path / "data"),
+                               str(tmp_path / "proj")) is None

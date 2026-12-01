@@ -99,7 +99,7 @@ async def activate(body: ActivateIn, request: Request) -> dict[str, Any]:
     if app.state.train.running:
         raise AppError("JOB_RUNNING", 409, "cannot switch adapters during training")
     conn = db.connect(s.db_path)
-    previous = conn.execute("SELECT version FROM adapters WHERE is_active = 1").fetchone()
+    previous = conn.execute("SELECT version, path FROM adapters WHERE is_active = 1").fetchone()
     if body.version is None:
         path = None
         target = None
@@ -115,11 +115,21 @@ async def activate(body: ActivateIn, request: Request) -> dict[str, Any]:
     try:
         await app.state.engine.load(adapter_path=path, adapter=target)
     except Exception as exc:
-        # Keep the chat usable: restore the previous state (base model if the engine was left empty).
-        try:
-            await app.state.engine.load(adapter_path=None, adapter=None)
-        except Exception:  # noqa: BLE001
-            pass
+        # Keep the chat usable: reload the previously active adapter, else the base model, and make the
+        # active flag match what the engine now serves.
+        restored = False
+        if previous is not None:
+            try:
+                await app.state.engine.load(adapter_path=previous["path"], adapter=previous["version"])
+                restored = True
+            except Exception:  # noqa: BLE001
+                pass
+        if not restored:
+            try:
+                await app.state.engine.load(adapter_path=None, adapter=None)
+            except Exception:  # noqa: BLE001
+                pass
+            conn.execute("UPDATE adapters SET is_active = 0 WHERE is_active = 1")
         if target:
             conn.execute("UPDATE adapters SET status='failed', error=? WHERE version=?",
                          (str(exc)[:300], target))

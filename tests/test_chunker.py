@@ -62,3 +62,13 @@ def test_code_pieces_fit_chunk_tokens_with_line_numbers():
     assert pieces
     assert all(estimate_tokens(p.text) <= cfg.chunk_tokens for p in pieces)
     assert pieces[0].line_start == 1 and pieces[-1].line_end == 60
+
+
+def test_overlap_not_smaller_than_window_is_rejected():
+    import pytest
+
+    with pytest.raises(ValueError):
+        split_text("word " * 500, 100, 100)
+    with pytest.raises(ValueError):
+        window_lines([f"x{i}" for i in range(200)], 60, 60)
+    assert isinstance(split_text("word " * 500, 100, 99), list)

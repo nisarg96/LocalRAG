@@ -110,6 +110,18 @@ class TrainingCfg(BaseModel):
     seed: int = 0
 
 
+class AgentCfg(BaseModel):
+    # mlx: the in-process model. openai: a local OpenAI-compatible server (Ollama, LM Studio, llama.cpp).
+    backend: str = "mlx"
+    default_mode: str = "manual"      # plan | manual | auto; only plan is available in this version
+    project_root: str = ""            # empty = this repository
+    max_steps: int = 10
+    max_tokens: int = 900
+    temperature: float = 0.1
+    openai_base_url: str = "http://127.0.0.1:11434/v1"
+    openai_model: str = "qwen2.5-coder:7b"
+
+
 class Settings(BaseModel):
     server: ServerCfg = Field(default_factory=ServerCfg)
     model: ModelCfg = Field(default_factory=ModelCfg)
@@ -118,6 +130,7 @@ class Settings(BaseModel):
     retrieval: RetrievalCfg = Field(default_factory=RetrievalCfg)
     feedback: FeedbackCfg = Field(default_factory=FeedbackCfg)
     training: TrainingCfg = Field(default_factory=TrainingCfg)
+    agent: AgentCfg = Field(default_factory=AgentCfg)
 
     @property
     def data_dir(self) -> Path:

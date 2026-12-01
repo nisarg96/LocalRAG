@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -39,27 +40,41 @@ def cached_mlx_models() -> list[str]:
     return sorted(out)
 
 
+_download_lock = threading.Lock()
+_download_depth = 0
+_saved_offline: tuple[str | None, bool] | None = None
+
+
 @contextmanager
 def allow_download():
     """Lift offline mode for the duration of a model download, then restore it.
 
     The app sets HF_HUB_OFFLINE after the first successful start so nothing leaves the machine. Switching to a
     model that is not cached yet is an explicit user action, so the download is allowed for that load only.
+    Nested or overlapping uses restore the original value only when the last one exits.
     """
     import huggingface_hub.constants as hub
 
-    old_env = os.environ.get("HF_HUB_OFFLINE")
-    old_flag = hub.HF_HUB_OFFLINE
-    os.environ["HF_HUB_OFFLINE"] = "0"
-    hub.HF_HUB_OFFLINE = False
+    global _download_depth, _saved_offline
+    with _download_lock:
+        if _download_depth == 0:
+            _saved_offline = (os.environ.get("HF_HUB_OFFLINE"), hub.HF_HUB_OFFLINE)
+        _download_depth += 1
+        os.environ["HF_HUB_OFFLINE"] = "0"
+        hub.HF_HUB_OFFLINE = False
     try:
         yield
     finally:
-        hub.HF_HUB_OFFLINE = old_flag
-        if old_env is None:
-            os.environ.pop("HF_HUB_OFFLINE", None)
-        else:
-            os.environ["HF_HUB_OFFLINE"] = old_env
+        with _download_lock:
+            _download_depth -= 1
+            if _download_depth == 0 and _saved_offline is not None:
+                old_env, old_flag = _saved_offline
+                _saved_offline = None
+                hub.HF_HUB_OFFLINE = old_flag
+                if old_env is None:
+                    os.environ.pop("HF_HUB_OFFLINE", None)
+                else:
+                    os.environ["HF_HUB_OFFLINE"] = old_env
 
 
 def options(current: str) -> list[dict]:

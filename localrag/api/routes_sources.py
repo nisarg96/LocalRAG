@@ -79,7 +79,14 @@ async def add_source(body: SourceIn, request: Request) -> dict[str, Any]:
         (real, kind, json.dumps(body.include), json.dumps(body.exclude), now_iso()),
     )
     source_id = cur.lastrowid
-    job_id = await start_index_job(request.app, [source_id]) if body.index_now else None
+    job_id = None
+    if body.index_now:
+        try:
+            job_id = await start_index_job(request.app, [source_id])
+        except AppError:
+            # The add and its first index are one action: a refused start must not leave a half-added source.
+            conn.execute("DELETE FROM sources WHERE id = ?", (source_id,))
+            raise
     row = conn.execute("SELECT id, path, kind, enabled, state FROM sources WHERE id = ?", (source_id,)).fetchone()
     return {"source": dict(row), "job_id": job_id}
 
@@ -192,8 +199,6 @@ async def _run_index_job(app, job_id: int, source_ids: list[int] | None, cancel:
     settings = app.state.settings
     conn = db.connect(settings.db_path)
     async with app.state.index_lock:
-        app.state.current_job_id = job_id
-        conn.execute("UPDATE jobs SET status='running', started_at=? WHERE id=?", (now_iso(), job_id))
         summary: dict[str, Any] = {}
         status, error = "succeeded", None
 
@@ -201,6 +206,8 @@ async def _run_index_job(app, job_id: int, source_ids: list[int] | None, cancel:
             app.state.job_progress[job_id] = p
 
         try:
+            app.state.current_job_id = job_id
+            conn.execute("UPDATE jobs SET status='running', started_at=? WHERE id=?", (now_iso(), job_id))
             ids = source_ids or [r["id"] for r in conn.execute("SELECT id FROM sources WHERE enabled = 1 AND path NOT LIKE 'localrag://%'")]
             loop = asyncio.get_running_loop()
             for sid in ids:
@@ -213,12 +220,14 @@ async def _run_index_job(app, job_id: int, source_ids: list[int] | None, cancel:
             log.exception("index job %s failed", job_id)
             status, error = "failed", f"{type(exc).__name__}: {exc}"[:500]
         finally:
-            conn.execute(
-                "UPDATE jobs SET status=?, error=?, progress_json=?, finished_at=? WHERE id=?",
-                (status, error, json.dumps(summary), now_iso(), job_id),
-            )
-            app.state.cancels.pop(f"job:{job_id}", None)
-            app.state.pacers.pop(job_id, None)
-            app.state.job_progress.pop(job_id, None)
-            app.state.current_job_id = None
-            app.state.heavy.release()
+            try:
+                conn.execute(
+                    "UPDATE jobs SET status=?, error=?, progress_json=?, finished_at=? WHERE id=?",
+                    (status, error, json.dumps(summary), now_iso(), job_id),
+                )
+            finally:
+                app.state.cancels.pop(f"job:{job_id}", None)
+                app.state.pacers.pop(job_id, None)
+                app.state.job_progress.pop(job_id, None)
+                app.state.current_job_id = None
+                app.state.heavy.release()

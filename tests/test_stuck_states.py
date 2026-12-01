@@ -100,3 +100,35 @@ def test_history_skips_turns_without_completed_reply(settings):
                      "VALUES (?, 'h', ?, ?, ?, ?, 'now')", (f"m{seq}", seq, role, content, status))
     hist = _history(conn, "h", turns=4)
     assert [m["content"] for m in hist] == ["q1", "a1", "q3", "a3"]
+
+
+def test_index_job_releases_heavy_slot_when_start_update_fails(client, settings, docs_dir, monkeypatch):
+    import sqlite3
+    import time
+
+    from localrag.api import routes_sources
+
+    (docs_dir / "a.md").write_text("hello", encoding="utf-8")
+    conn = db.connect(settings.db_path)
+    sid = conn.execute("INSERT INTO sources(path, kind, created_at) VALUES (?, 'dir', 'now')",
+                       (str(docs_dir),)).lastrowid
+    real_now = routes_sources.now_iso
+    calls = {"n": 0}
+
+    def flaky_now():
+        calls["n"] += 1
+        if calls["n"] == 2:  # call 1 is the jobs INSERT; call 2 is the running UPDATE in the job
+            raise sqlite3.OperationalError("database is locked")
+        return real_now()
+
+    monkeypatch.setattr(routes_sources, "now_iso", flaky_now)
+    r = client.post("/api/index", json={"source_ids": [sid]}, headers=HEADERS)
+    assert r.status_code == 202
+    job_id = r.json()["job_id"]
+    deadline = time.monotonic() + 5
+    while client.app.state.heavy.locked() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not client.app.state.heavy.locked()
+    status = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()[0]
+    assert status == "failed"
+    assert f"job:{job_id}" not in client.app.state.cancels

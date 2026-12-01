@@ -38,3 +38,15 @@ def job_id(settings):
     conn = db.connect(settings.db_path)
     cur = conn.execute("INSERT INTO jobs(kind, status, created_at) VALUES ('index', 'running', 'now')")
     return cur.lastrowid
+
+
+def pytest_pyfunc_call(pyfuncitem):
+    """Run `async def` tests on a fresh event loop (the project has no async pytest plugin)."""
+    import asyncio
+    import inspect
+
+    if inspect.iscoroutinefunction(pyfuncitem.obj):
+        names = pyfuncitem._fixtureinfo.argnames
+        asyncio.run(pyfuncitem.obj(**{n: pyfuncitem.funcargs[n] for n in names}))
+        return True
+    return None

@@ -56,7 +56,9 @@ def split_text(text: str, max_tokens: int, overlap_tokens: int) -> list[str]:
             out.append(chunk)
         if end >= len(text):
             break
-        start = max(end - overlap_c, start + 1)
+        # Overlap never exceeds half the window: a window shrunk by dense symbols (or cut early at whitespace)
+        # would otherwise advance by one character per chunk and multiply the chunk count.
+        start = max(end - overlap_c, start + (end - start) // 2, start + 1)
     return out
 
 

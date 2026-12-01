@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+### Removed
+- The in-app coding agent: the agent tab, the /api/agent/* endpoints, the `agent:` config section and the agent docs. A migration (007) drops its database tables. The feature will be redesigned.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

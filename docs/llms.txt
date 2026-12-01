@@ -16,7 +16,7 @@ LocalRAG is a local RAG app with a FastAPI server bound to 127.0.0.1 and a brows
 - [Troubleshooting](troubleshooting.md): first-start download, install failures and known limits
 - [Architecture](architecture.md): project layout and measured memory
 - [Development](development.md): tests, version bump policy and releasing
-- [Agents](agents.md): guide for AI coding agents, and the in-app agent
+- [Agents](agents.md): Guide for AI coding agents working on this repo
 
 ## Optional
 

@@ -22,5 +22,3 @@ Under Homebrew the folder is `~/Library/Application Support/LocalRAG`, overridab
 
 Defaults live in `config.yaml`. Personal overrides go in `data/config.local.yaml`, which is merged on top of the
 defaults. The server host must be loopback (`127.0.0.1` or `localhost`); other values are rejected at startup.
-
-The `agent:` keys for the in-app coding agent are described in [agents.md](agents.md).

@@ -13,9 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from localrag import db, model_loader
-from localrag.api import routes_agent, routes_chat, routes_feedback, routes_models, routes_pick, routes_progress, routes_sources, routes_train, routes_usage, routes_web
-from localrag.agent import wiring
-from localrag.agent.store import SqliteRunStore
+from localrag.api import routes_chat, routes_feedback, routes_models, routes_pick, routes_progress, routes_sources, routes_train, routes_usage, routes_web
 from localrag.config import ROOT, Settings
 from localrag.errors import install_handlers
 from localrag.ingest.pacing import set_thread_qos
@@ -54,13 +52,10 @@ def create_app(
             app.state.engine = MlxEngine(settings.model.id, settings.model.cache_limit_gb)
         if app.state.embedder is None:
             app.state.embedder = make_embedder(settings.embedding, cache_dir=str(cache_dir_for_embedder(settings.data_dir)))
-        app.state.agent = wiring.build_manager(app)
         if load_model and not isinstance(app.state.engine, FakeEngine):
             # Keep a reference: asyncio holds tasks weakly and may collect a fire-and-forget one mid-run.
             app.state.load_task = asyncio.create_task(_load_model(app))
         yield
-        if app.state.agent is not None:
-            await app.state.agent.shutdown()
         # Stop in-flight generations, indexing and training before the engine thread goes away.
         for event in list(app.state.cancels.values()):
             event.set()
@@ -87,10 +82,6 @@ def create_app(
     app.state.train = TrainManager(settings, app.state.heavy)
     app.state.web_session_granted = False  # web permission "session": in memory, ends when the server stops
     app.state.web_client_factory = None    # tests inject an httpx client factory; None uses the real client
-    app.state.agent = None
-    app.state.agent_backend_factory = None  # tests inject a Callable[[RoleSpec], Backend]
-    app.state.agent_model_override = None
-    app.state.agent_semaphore = None
     install_handlers(app)
     app.add_middleware(LocalOnlyMiddleware, token=token, port=settings.server.port)
 
@@ -110,10 +101,6 @@ def create_app(
                 "generation": any(k.startswith("msg:") for k in app.state.cancels),
                 "job_id": app.state.current_job_id,
             },
-            "agent": {
-                "live_runs": app.state.agent.live_count() if app.state.agent else 0,
-                "model_override": app.state.agent_model_override,
-            },
         }
 
     @app.get("/api/config")
@@ -129,7 +116,6 @@ def create_app(
     app.include_router(routes_models.router, prefix="/api")
     app.include_router(routes_progress.router, prefix="/api")
     app.include_router(routes_web.router, prefix="/api")
-    app.include_router(routes_agent.router, prefix="/api")
 
     # Static UI. Assets under /static; /api is never served here.
     app.mount("/static", _NoCacheStaticFiles(directory=WEB_DIR), name="static")
@@ -150,7 +136,6 @@ def _recover_jobs(settings: Settings) -> None:
                  "WHERE state = 'indexing'")
     conn.execute("UPDATE messages SET status='error', error='interrupted' WHERE status='streaming'")
     conn.execute("UPDATE adapters SET status='failed', error='interrupted' WHERE status IN ('training','evaluating')")
-    SqliteRunStore(settings.db_path).recover_interrupted()
 
 
 async def _load_model(app: FastAPI) -> None:

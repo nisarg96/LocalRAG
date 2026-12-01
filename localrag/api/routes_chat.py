@@ -104,8 +104,6 @@ def _retrieve(settings, embedder, query: str, top_k: int, source_ids: list[int] 
 @router.post("/chat")
 async def chat(body: ChatIn, request: Request) -> EventSourceResponse:
     app = request.app
-    if getattr(app.state, "agent_model_override", None):
-        raise AppError("MODEL_BORROWED", 409, "the agent is using another local model; try again when the agent run finishes")
     s = app.state.settings
     engine = app.state.engine
     if app.state.train.running:

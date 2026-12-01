@@ -48,5 +48,5 @@ or any code block with its button.
 | [troubleshooting.md](troubleshooting.md) | First-start download, install failures, known limits |
 | [architecture.md](architecture.md) | Project layout and measured memory |
 | [development.md](development.md) | Tests, version bump policy, releasing |
-| [agents.md](agents.md) | Guide for AI coding agents, and the in-app agent |
+| [agents.md](agents.md) | Guide for AI coding agents working on this repo |
 | [llms.txt](llms.txt) | Index of these docs for language models |

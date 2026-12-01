@@ -29,7 +29,7 @@ def marker_matches(data_dir: Path, model_id: str, embedding_id: str) -> bool:
         data = json.loads(marker_path(data_dir).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return data.get("model") == model_id and data.get("embedding") == embedding_id
+    return isinstance(data, dict) and data.get("model") == model_id and data.get("embedding") == embedding_id
 
 
 def apply_offline_env(data_dir: Path, model_id: str, embedding_id: str) -> bool:

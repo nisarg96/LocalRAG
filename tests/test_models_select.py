@@ -37,19 +37,6 @@ def test_select_saves_choice_and_clears_active_adapter(client, settings, monkeyp
     assert conn.execute("SELECT COUNT(*) FROM adapters WHERE is_active = 1").fetchone()[0] == 0
 
 
-def test_select_refused_while_agent_runs(client, settings, monkeypatch, tmp_path):
-    import threading
-
-    monkeypatch.setattr(routes_models, "LOCAL_FILE", tmp_path / "config.local.yaml")
-    client.app.state.cancels["agent:x"] = threading.Event()
-    try:
-        r = client.post("/api/models/select", json={"model_id": "mlx-community/Qwen2.5-1.5B-Instruct-4bit"},
-                        headers=HEADERS)
-        assert r.status_code == 409 and r.json()["error"]["code"] == "JOB_RUNNING"
-    finally:
-        client.app.state.cancels.pop("agent:x", None)
-
-
 def test_overlapping_allow_download_restores_offline(monkeypatch):
     import os
 

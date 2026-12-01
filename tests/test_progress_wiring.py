@@ -28,7 +28,7 @@ def test_index_has_progress_hooks(client):
     assert "/static/css/progress.css" in html
     assert '<meta name="description"' in html
     assert "og:title" in html
-    # The progress section sits outside the chat panel, so it shows on both tabs.
+    # The progress section sits outside the chat panel, so it is never hidden behind it.
     assert html.index('id="download-progress"') < html.index('id="panel-chat"')
 
 

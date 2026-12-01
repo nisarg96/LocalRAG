@@ -109,13 +109,3 @@ export async function* streamSSE(url, { method = "POST", body, signal, headers: 
 export async function* streamChat(body, signal) {
   yield* streamSSE("/api/chat", { method: "POST", body, signal });
 }
-
-// Follow one agent run from event `after` (exclusive). Yields the event objects themselves
-// (each carries `type`, and `seq` when persisted) until the server sends `stopped` and closes.
-export async function* streamAgentEvents(runId, after, signal) {
-  const n = Math.max(0, Number(after) || 0);
-  const url = `/api/agent/runs/${runId}/events?after=${n}&follow=1`;
-  for await (const { data } of streamSSE(url, { method: "GET", signal })) {
-    yield data;
-  }
-}

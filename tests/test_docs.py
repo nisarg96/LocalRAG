@@ -27,7 +27,6 @@ MAPPING = {
     "## Tests": "docs/development.md",
     "## Project layout": "docs/architecture.md",
     "## Measured memory": "docs/architecture.md",
-    "## In-app agent": "docs/agents.md",
 }
 
 REQUIRED_COMMANDS = [

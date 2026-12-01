@@ -1,6 +1,5 @@
 // App entry: token handling, model status pill, wiring the panels together.
 import { api, initToken } from "./api.js";
-import { initAgent } from "./agent.js";
 import { initChat, onChatsChanged, onFeedbackChanged, refreshChatList, setReady } from "./chat.js";
 import { refreshTraining } from "./train.js";
 import { initSources, onSourcesChanged, refreshSources, trackJob } from "./sources.js";
@@ -98,7 +97,6 @@ function boot() {
   initCards();
   initSources();
   initChat();
-  initAgent();
   initTraining();
   onTrainingChanged(() => {});
   initUsage();

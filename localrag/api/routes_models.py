@@ -39,8 +39,6 @@ def _busy(app) -> str | None:
         return "indexing is running"
     if any(k.startswith("msg:") for k in app.state.cancels):
         return "a reply is being generated"
-    if any(k.startswith("agent:") for k in app.state.cancels):
-        return "an agent run is in progress"
     return None
 
 

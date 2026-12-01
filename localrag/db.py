@@ -13,6 +13,7 @@ MIGRATIONS = [
     (4, "004_web.sql"),
     (5, "005_agent.sql"),
     (6, "006_agent_trust.sql"),
+    (7, "007_drop_agent.sql"),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 _local = threading.local()

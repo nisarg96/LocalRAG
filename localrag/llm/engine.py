@@ -125,7 +125,12 @@ class MlxEngine:
         self._tok = None
         gc.collect()
         mx.clear_cache()
-        self._model, self._tok = load(self.model_id, adapter_path=adapter_path) if adapter_path else load(self.model_id)
+        try:
+            self._model, self._tok = load(self.model_id, adapter_path=adapter_path) if adapter_path else load(self.model_id)
+        except BaseException as exc:
+            # The old model is already released; report it, or /api/health would show 'loading' forever.
+            self._set_state(state="error", error=str(exc)[:500], adapter=None)
+            raise
         self._adapter = adapter
         self._set_state(state="ready", adapter=adapter, peak_mem_gb=round(mx.get_peak_memory() / 1e9, 2))
 

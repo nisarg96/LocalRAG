@@ -6,6 +6,13 @@
   <meta name="referrer" content="no-referrer">
   <title>LocalRAG</title>
   <link rel="stylesheet" href="/static/css/style.css">
+  <meta name="description" content="LocalRAG: private, offline document chat (local RAG) on Apple Silicon with MLX. Your files, models and index stay on your Mac.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="LocalRAG: private document chat on your Mac">
+  <meta property="og:description" content="Local RAG for Apple Silicon: chat with your files offline, with cited answers, powered by MLX.">
+  <meta property="og:url" content="https://github.com/nisarg96/LocalRAG">
+  <meta property="og:image" content="https://raw.githubusercontent.com/nisarg96/LocalRAG/main/docs/screenshots/overview.png">
+  <link rel="stylesheet" href="/static/css/progress.css">
 </head>
 <body>
   <div id="top-progress" class="top-progress" hidden><div id="top-progress-fill" class="top-progress-fill"></div></div>
@@ -25,25 +32,68 @@
 
     <!-- Centre: conversation and composer -->
     <main class="main">
-      <div id="messages" class="messages" aria-live="polite">
-        <div class="welcome">
-          <h1>Ask your documents</h1>
-          <p>Answers come from the sources you add and cite where they came from. Nothing leaves this machine
-            unless you allow a web search for a question.</p>
-        </div>
-      </div>
+      <div class="tablist" role="tablist" aria-label="Views">
+        <button id="tab-chat" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-chat" tabindex="0">Chat</button>
+        <button id="tab-agent" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-agent" tabindex="-1">Agent</button>
+      </div><!-- /tablist -->
+      <section id="download-progress" class="dl-progress" aria-label="Model download progress" hidden></section>
 
-      <div class="composer-wrap">
-        <div class="composer-toolbar">
-          <span id="model-pill" class="pill pill-muted">connecting…</span>
-          <select id="model-select" class="model-select" aria-label="Local model" title="Choose the local model"></select>
+      <section id="panel-chat" class="tabpanel" role="tabpanel" aria-labelledby="tab-chat">
+        <div id="messages" class="messages" aria-live="polite">
+          <div class="welcome">
+            <h1>Ask your documents</h1>
+            <p>Answers come from the sources you add and cite where they came from. Nothing leaves this machine
+              unless you allow a web search for a question.</p>
+          </div>
         </div>
-        <form id="composer" class="composer" autocomplete="off">
-          <textarea id="input" rows="1" placeholder="Ask a question about your sources…" aria-label="Message"></textarea>
-          <button id="send" type="submit" class="btn btn-primary">Send</button>
-          <button id="stop" type="button" class="btn btn-danger" hidden>Stop</button>
+
+        <div class="composer-wrap">
+          <div class="composer-toolbar">
+            <span id="model-pill" class="pill pill-muted">connecting…</span>
+            <select id="model-select" class="model-select" aria-label="Local model" title="Choose the local model"></select>
+          </div>
+          <form id="composer" class="composer" autocomplete="off">
+            <textarea id="input" rows="1" placeholder="Ask a question about your sources…" aria-label="Message"></textarea>
+            <button id="send" type="submit" class="btn btn-primary">Send</button>
+            <button id="stop" type="button" class="btn btn-danger" hidden>Stop</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="panel-agent" class="tabpanel agent-panel" role="tabpanel" aria-labelledby="tab-agent" hidden>
+        <form id="agent-form" class="agent-form" autocomplete="off">
+          <label for="agent-task">Task</label>
+          <textarea id="agent-task" rows="3" maxlength="4000" placeholder="Describe what the agent should do in this workspace…"></textarea>
+          <div class="agent-form-row">
+            <label for="agent-mode">Mode</label>
+            <select id="agent-mode" class="model-select" aria-describedby="agent-mode-help"></select>
+          </div>
+          <p id="agent-mode-help" class="empty-note">Plan: the agent proposes a plan and reads files only.</p>
+          <div class="agent-actions">
+            <button id="agent-run" type="submit" class="btn btn-primary">Run</button>
+            <button id="agent-stop" type="button" class="btn btn-danger" hidden>Stop</button>
+            <button id="agent-undo" type="button" class="btn" disabled>Undo run</button>
+            <button id="agent-shortcuts-btn" type="button" class="btn btn-small">Shortcuts</button>
+          </div>
         </form>
-      </div>
+
+        <p id="agent-status" class="agent-status status-line" tabindex="-1">Idle.</p>
+        <div id="agent-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+        <ul id="agent-subagents" class="list agent-subagents" aria-label="Helpers"></ul>
+
+        <section id="agent-approvals" class="agent-approvals" aria-labelledby="agent-approvals-h">
+          <h2 id="agent-approvals-h" class="agent-h">Approvals</h2>
+          <div id="agent-approvals-list"></div>
+        </section>
+
+        <ol id="agent-timeline" class="agent-timeline" aria-label="Run timeline"></ol>
+
+        <details id="agent-history" class="agent-history">
+          <summary>History</summary>
+          <ul id="agent-runs" class="list"></ul>
+        </details>
+      </section>
     </main>
 
     <!-- Right: sources, training, token usage. Each section is a collapsible card. -->
@@ -132,10 +182,41 @@
     </div>
   </dialog>
 
+  <dialog id="agent-shortcuts" class="web-dialog" aria-labelledby="agent-shortcuts-h">
+    <h2 id="agent-shortcuts-h">Agent shortcuts</h2>
+    <p class="web-dialog-note">Shortcuts work on the Agent tab. Each one has a button equivalent.</p>
+    <dl class="agent-shortcut-list">
+      <dt><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Enter</kbd></dt><dd>Run the task (in the task box)</dd>
+      <dt><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>.</kbd></dt><dd>Stop the run</dd>
+      <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next or previous approval card</dd>
+      <dt><kbd>a</kbd></dt><dd>Accept the focused card (all hunks, or the command)</dd>
+      <dt><kbd>r</kbd></dt><dd>Reject the focused card</dd>
+      <dt><kbd>u</kbd></dt><dd>Open the undo dialog</dd>
+      <dt><kbd>?</kbd></dt><dd>Show this list</dd>
+    </dl>
+    <div class="web-dialog-actions">
+      <button class="btn btn-primary" type="button" data-close>Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="agent-undo-dialog" class="web-dialog" aria-labelledby="agent-undo-h">
+    <h2 id="agent-undo-h">Undo this run?</h2>
+    <p id="agent-undo-text" class="web-dialog-reason"></p>
+    <ul id="agent-undo-conflicts" class="list"></ul>
+    <label id="agent-undo-force-label" class="agent-force" hidden>
+      <input id="agent-undo-force" type="checkbox"> Force restore, overwriting the changes listed above
+    </label>
+    <div class="web-dialog-actions">
+      <button id="agent-undo-cancel" class="btn" type="button" data-close>Cancel</button>
+      <button id="agent-undo-confirm" class="btn btn-danger" type="button">Undo run</button>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="/static/vendor/marked.umd.js"></script>
   <script src="/static/vendor/purify.min.js"></script>
   <script type="module" src="/static/js/app.js"></script>
+  <script type="module" src="/static/js/download-progress.js"></script>
 </body>
 </html>

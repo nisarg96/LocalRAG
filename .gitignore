@@ -6,6 +6,7 @@ __pycache__/
 config.local.yaml
 .DS_Store
 *.log
+dist/
 
 # Local code-review working files (not for the repo)
 .claude_review_checklist.md

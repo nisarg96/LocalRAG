@@ -128,3 +128,36 @@ def test_resolve_refuses_more_credential_files(ws, bad):
 def test_tokenizer_named_files_stay_readable(ws):
     (ws.root / "tokenizer.py").write_text("VOCAB = 1\n")
     assert "VOCAB = 1" in run_tool("read_file", {"path": "tokenizer.py"}, ws)
+
+
+@pytest.mark.parametrize("bad", ["../x.py", "/etc/x", ".git/config", "data/x.db", "DATA/new.txt", ".env",
+                                 "node_modules/a.js", ".venv/x.py", "link.txt", "keys.pem"])
+def test_resolve_for_write_refuses(ws, bad):
+    if bad == ".venv/x.py":
+        (ws.root / ".venv").mkdir(exist_ok=True)
+    with pytest.raises(SandboxError):
+        ws.resolve_for_write(bad)
+
+
+def test_resolve_for_write_allows_new_nested_file(ws):
+    target = ws.resolve_for_write("pkg/sub/new.py")
+    assert target == ws.root / "pkg" / "sub" / "new.py"
+    assert ws.root in target.parents
+
+
+def test_extra_refused_roots_block_read_and_write(tmp_path):
+    root = tmp_path / "proj"
+    (root / "cache").mkdir(parents=True)
+    (root / "cache" / "x").write_text("cached")
+    ws = Workspace(root, extra_refused=[root / "cache"])
+    with pytest.raises(SandboxError):
+        ws.resolve("cache/x")
+    with pytest.raises(SandboxError):
+        ws.resolve_for_write("cache/x")
+    assert ws.allows(root / "cache" / "x") is False
+
+
+def test_workspace_inside_refused_root_is_invalid(tmp_path):
+    (tmp_path / "d" / "proj").mkdir(parents=True)
+    with pytest.raises(SandboxError):
+        Workspace(tmp_path / "d" / "proj", extra_refused=[tmp_path / "d"])

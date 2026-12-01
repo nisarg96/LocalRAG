@@ -83,11 +83,54 @@ training:
   seed: 0
 
 agent:
-  backend: mlx              # mlx | openai (local OpenAI-compatible server only; hosted providers are not enabled)
+  backend: mlx              # mlx | openai (local OpenAI-compatible server on loopback only; hosted providers are not enabled)
   default_mode: manual      # plan | manual | auto
   project_root: ""          # empty = this repository
-  max_steps: 10
-  max_tokens: 900
+  max_steps: 25
+  max_seconds: 900          # wall-clock budget per run, excluding time waiting for your approval
+  max_total_tokens: 120000
+  context_tokens: 12000     # prompt budget per model call; every message counts
+  max_tokens: 900           # per reply
   temperature: 0.1
   openai_base_url: http://127.0.0.1:11434/v1
   openai_model: qwen2.5-coder:7b
+  approval_timeout_s: 1800
+  max_active_runs: 1
+  max_parallel_subagents: 3 # global cap; on MLX the engine still runs one generation at a time
+  max_explorers_per_call: 4
+  explorer_max_steps: 6
+  explorer_max_seconds: 120
+  explorer_context_tokens: 6000
+  review_edits: true
+  verify_argv: ["python", "-m", "pytest", "-q", "-x"]   # auto mode runs this in a shadow copy before applying an edit
+  verify_timeout_s: 300
+  shadow_max_mb: 300
+  skills_user_dir: ~/.localrag/skills   # "" disables; project skills live in <project>/skills/
+  allow_mlx_swap: false     # true: roles may load another cached MLX model, one at a time (chat waits)
+  commands:
+    allow:                  # argv prefixes; auto mode runs these without asking, manual mode asks
+      - ["python", "-m", "pytest"]
+      - ["python", "-m", "ruff", "check"]
+      - ["python", "-m", "ruff", "format", "--check"]
+      - ["python", "-m", "compileall", "-q"]
+      - ["pytest"]
+      - ["ruff", "check"]
+      - ["git", "status"]
+      - ["git", "diff"]
+    ask:                    # always need approval
+      - ["python", "-m", "ruff", "check", "--fix"]
+      - ["python", "-m", "ruff", "format"]
+      - ["git", "log"]
+    ask_flags: ["--fix", "--fix-only", "--add-noqa", "--unsafe-fixes", "--write", "-w", "-i",
+                "--junitxml", "--junit-xml", "--debug", "--log-file", "--resultlog", "--result-log",
+                "--report-log", "--html", "--cov", "--cov-report", "--snapshot-update", "--update-snapshots",
+                "--cache-clear"]
+    timeout_s: 120
+    max_timeout_s: 600
+    output_cap_chars: 12000
+    require_sandbox: true   # commands run under macOS sandbox-exec with no network; refuse if unavailable
+  roles:                    # backend "" = agent.backend; model "" = the loaded MLX model (or openai_model)
+    planner:  {backend: "", model: "", base_url: "", fallback: default}
+    explorer: {backend: "", model: "", base_url: "", fallback: default}
+    editor:   {backend: "", model: "", base_url: "", fallback: default}
+    reviewer: {backend: "", model: "", base_url: "", fallback: default}

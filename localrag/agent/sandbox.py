@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+from collections.abc import Sequence
 from pathlib import Path
 
 MAX_READ_BYTES = 1_000_000
@@ -20,6 +21,10 @@ SECRET_PATTERNS = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa
                    "*.keychain*", "credentials*", "*secret*", "*.kdbx",
                    ".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".aws", ".ssh", ".gnupg",
                    "*.db", "*.sqlite", "*.sqlite3", "config.local.yaml")
+
+
+WRITE_REFUSED_DIRS = {d.lower() for d in REFUSED_DIRS | SKIP_DIRS}  # no write may touch these components
+APP_REFUSAL = "that location belongs to the app and is never touched by the agent"
 
 
 class SandboxError(Exception):
@@ -47,10 +52,17 @@ def _refusal(parts) -> str | None:
 
 
 class Workspace:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, extra_refused: Sequence[Path] = ()):
         self.root = Path(os.path.realpath(root))
         if not self.root.is_dir():
             raise SandboxError("the project folder does not exist")
+        self.extra_refused = tuple(Path(os.path.realpath(p)) for p in extra_refused)
+        if any(_inside(self.root, base) for base in self.extra_refused):
+            raise SandboxError("the project folder is inside an app folder")
+
+    def is_refused_root(self, real: Path) -> bool:
+        """True when a real path equals or lies inside one of the app-owned extra_refused roots."""
+        return any(_inside(real, base) for base in self.extra_refused)
 
     def resolve(self, rel: str) -> Path:
         """Return the real path for a workspace-relative path, or raise SandboxError."""
@@ -64,6 +76,8 @@ class Workspace:
         real = Path(os.path.realpath(self.root / candidate))
         if real != self.root and self.root not in real.parents:
             raise SandboxError("path is outside the project")
+        if self.is_refused_root(real):
+            raise SandboxError(APP_REFUSAL)
         reason = _refusal(real.relative_to(self.root).parts)
         if reason:
             raise SandboxError(reason)
@@ -74,7 +88,42 @@ class Workspace:
         real = Path(os.path.realpath(path))
         if real != self.root and self.root not in real.parents:
             return False
+        if self.is_refused_root(real):
+            return False
         return _refusal(real.relative_to(self.root).parts) is None
+
+    def resolve_for_write(self, rel: str) -> Path:
+        """Return the absolute path a write may target, or raise SandboxError. The target may not exist yet, but
+        no existing component may be a symlink or a non-regular file, no component may be a refused or
+        secret-looking name, and the path may not leave the root or enter an app-owned root."""
+        if not isinstance(rel, str) or "\x00" in rel:
+            raise SandboxError("invalid path")
+        if rel in ("", "."):
+            raise SandboxError("the path must name a file")
+        candidate = Path(rel)
+        if candidate.is_absolute() or rel.startswith("~"):
+            raise SandboxError("absolute paths are not allowed; use a path relative to the project")
+        parts = candidate.parts
+        if ".." in parts:
+            raise SandboxError("path is outside the project")
+        for part in parts:
+            if part.lower() in WRITE_REFUSED_DIRS:
+                raise SandboxError(f"'{part}' is never written by the agent")
+            if is_secret_name(part):
+                raise SandboxError("secret-looking files are never written by the agent")
+        target = self.root.joinpath(*parts)
+        current = self.root
+        for part in parts:
+            current = current / part
+            if os.path.islink(current):
+                raise SandboxError("symbolic links are never written by the agent")
+            if not os.path.lexists(current):
+                break
+        if os.path.lexists(target) and not os.path.isfile(target):
+            raise SandboxError("the path is not a regular file")
+        if self.is_refused_root(Path(os.path.realpath(target))):
+            raise SandboxError(APP_REFUSAL)
+        return target
 
     def rel(self, real: Path) -> str:
         return real.relative_to(self.root).as_posix() if real != self.root else "."

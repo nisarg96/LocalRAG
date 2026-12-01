@@ -1,7 +1,16 @@
 [project]
 name = "localrag"
 version = "0.1.0"
-description = "Local RAG chat tool on MLX with feedback-driven LoRA adapters"
+description = "Private, offline document chat (local RAG) for Apple Silicon Macs, powered by MLX"
+readme = "README.md"
+license = "MIT"
+keywords = ["local RAG", "private document chat", "offline", "Apple Silicon", "MLX", "LoRA", "FastAPI", "Homebrew"]
+classifiers = [
+  "Operating System :: MacOS",
+  "Programming Language :: Python :: 3.12",
+  "License :: OSI Approved :: MIT License",
+  "Framework :: FastAPI",
+]
 requires-python = ">=3.12,<3.14"
 dependencies = [
   "fastapi>=0.115",
@@ -26,6 +35,14 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+
+[project.scripts]
+localrag = "localrag.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/nisarg96/LocalRAG"
+Documentation = "https://github.com/nisarg96/LocalRAG/tree/main/docs"
+Changelog = "https://github.com/nisarg96/LocalRAG/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["hatchling"]

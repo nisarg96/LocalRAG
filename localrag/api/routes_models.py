@@ -15,10 +15,10 @@ import yaml
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from localrag import db, models
+from localrag import db, model_loader, models
 from localrag.config import LOCAL_FILE
 from localrag.errors import AppError
-from localrag.offline import write_marker
+from localrag.models_progress import get_tracker
 
 router = APIRouter()
 MODEL_ID = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
@@ -29,6 +29,10 @@ class SelectIn(BaseModel):
 
 
 def _busy(app) -> str | None:
+    # A download started at startup must finish before a switch or retry: both would otherwise move the
+    # shared progress tracker through an invalid transition while its download thread is still writing.
+    if get_tracker().snapshot().state in ("queued", "downloading", "verifying"):
+        return "a model download is in progress"
     if app.state.train.running:
         return "training is running"
     if app.state.heavy.locked():
@@ -96,15 +100,9 @@ async def select_model(body: SelectIn, request: Request) -> dict[str, Any]:
 
 
 async def _load(app, model_id: str) -> None:
-    try:
-        if models.is_cached(model_id):
-            await app.state.engine.load(adapter_path=None, adapter=None)
-        else:
-            with models.allow_download():
-                await app.state.engine.load(adapter_path=None, adapter=None)
-        s = app.state.settings
-        await asyncio.to_thread(app.state.embedder.embed_query, "warmup")
-        write_marker(s.data_dir, model_id, s.embedding.id)
-    except Exception as exc:  # surfaced through /api/health and the UI pill
-        app.state.engine.state.state = "error"
-        app.state.engine.state.error = f"{model_id}: {exc}"[:500]
+    # load_with_progress never raises: failures land on the progress tracker and the engine state.
+    if models.is_cached(model_id):
+        await model_loader.load_with_progress(app, model_id, error_prefix=True)
+    else:
+        with models.allow_download():
+            await model_loader.load_with_progress(app, model_id, error_prefix=True)

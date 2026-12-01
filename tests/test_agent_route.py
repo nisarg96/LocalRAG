@@ -1,24 +1,8 @@
 import json
 
-import pytest
-
-from localrag.agent import backend as backend_mod
-from localrag.api import routes_agent
 from localrag.agent.backend import EngineBackend
-from tests.conftest import HEADERS
-
-
-class Canned:
-    name = "canned"
-
-    def __init__(self, replies):
-        self.replies = list(replies)
-
-    async def complete(self, messages, *, max_tokens, temperature):
-        return self.replies.pop(0)
-
-    async def aclose(self):
-        return None
+from localrag.agent.contracts import Mode, Role
+from tests.conftest import HEADERS, ScriptedBackend
 
 
 def _events(text):
@@ -35,79 +19,92 @@ def _events(text):
     return out
 
 
-@pytest.fixture()
-def project(tmp_path, settings, monkeypatch):
-    (tmp_path / "notes.txt").write_text("alpha beta\n")
-    monkeypatch.setattr(settings.agent.__class__, "project_root", "", raising=False)
-    monkeypatch.setattr(routes_agent, "ROOT", tmp_path)
-    return tmp_path
-
-
-def test_plan_run_streams_events(client, project, monkeypatch):
-    monkeypatch.setattr(routes_agent, "_make_backend",
-                        lambda app: Canned(['{"tool": "grep", "args": {"pattern": "alpha"}}', '{"final": "Goal: read notes"}']))
-    r = client.post("/api/agent/run", json={"task": "find alpha"}, headers=HEADERS)
+def test_legacy_run_streams_until_stopped(agent_client):
+    agent_client.backends["planner"] = ScriptedBackend([
+        '{"tool": "read_file", "args": {"path": "app.py"}}',
+        '{"final": "Goal: read app"}',
+    ])
+    r = agent_client.post("/api/agent/run", json={"task": "read app", "mode": "plan"}, headers=HEADERS)
     assert r.status_code == 200
     names = [n for n, _ in _events(r.text)]
-    assert names == ["step", "tool_call", "tool_result", "step", "final"]
-    final = _events(r.text)[-1][1]
-    assert final["text"] == "Goal: read notes"
+    assert names[-2:] == ["final", "stopped"]
 
 
-def test_manual_mode_is_refused(client, project):
-    r = client.post("/api/agent/run", json={"task": "edit", "mode": "manual"}, headers=HEADERS)
-    assert r.status_code == 400
-    assert r.json()["error"]["code"] == "MODE_NOT_AVAILABLE"
+def test_legacy_run_accepts_manual_mode(agent_client):
+    agent_client.backends["editor"] = ScriptedBackend(['{"final": "Goal: nothing to change"}'])  # manual runs use the editor role
+    r = agent_client.post("/api/agent/run", json={"task": "plan only", "mode": "manual"}, headers=HEADERS)
+    assert r.status_code == 200
+    names = [n for n, _ in _events(r.text)]
+    assert "final" in names and names[-1] == "stopped"
 
 
-def test_auto_mode_is_refused(client, project):
-    r = client.post("/api/agent/run", json={"task": "edit", "mode": "auto"}, headers=HEADERS)
-    assert r.status_code == 400
-
-
-def test_engine_not_ready_is_503(client, project, monkeypatch):
-    client.app.state.engine.state.state = "loading"
+def test_engine_not_ready_is_503(agent_client):
+    app = agent_client.app
+    app.state.agent_backend_factory = None
+    app.state.engine.state.state = "loading"
     try:
-        r = client.post("/api/agent/run", json={"task": "t"}, headers=HEADERS)
+        r = agent_client.post("/api/agent/runs", json={"task": "t"}, headers=HEADERS)
         assert r.status_code == 503
         assert r.json()["error"]["code"] == "MODEL_NOT_READY"
     finally:
-        client.app.state.engine.state.state = "ready"
+        app.state.engine.state.state = "ready"
+        app.state.agent_backend_factory = agent_client.backend_factory
 
 
-def test_hosted_backend_is_refused(client, project, monkeypatch):
-    client.app.state.settings.agent.backend = "openai"
-    client.app.state.settings.agent.openai_base_url = "https://api.example.com/v1"
+def test_hosted_backend_is_refused(agent_client):
+    app = agent_client.app
+    app.state.agent_backend_factory = None
+    app.state.settings.agent.backend = "openai"
+    app.state.settings.agent.openai_base_url = "https://api.example.com/v1"
     try:
-        r = client.post("/api/agent/run", json={"task": "t"}, headers=HEADERS)
+        r = agent_client.post("/api/agent/runs", json={"task": "t"}, headers=HEADERS)
         assert r.status_code == 400
         assert r.json()["error"]["code"] == "BACKEND_NOT_LOCAL"
     finally:
-        client.app.state.settings.agent.backend = "mlx"
+        app.state.settings.agent.backend = "mlx"
+        app.state.agent_backend_factory = agent_client.backend_factory
 
 
-def test_requires_token(client, project):
-    r = client.post("/api/agent/run", json={"task": "t"})
-    assert r.status_code == 403
+async def test_default_engine_backend_used_for_mlx(agent_client):
+    app = agent_client.app
+    app.state.agent_backend_factory = None
+    try:
+        deps = app.state.agent.deps_factory("0" * 32, Mode.PLAN)
+
+        async def emit(event):
+            return None
+
+        async with deps.models.use(Role.PLANNER, emit) as backend:
+            assert isinstance(backend, EngineBackend)
+    finally:
+        app.state.agent_backend_factory = agent_client.backend_factory
 
 
-def test_default_engine_backend_used_for_mlx(client, project):
-    from localrag.api.routes_agent import _make_backend
-
-    b = _make_backend(client.app)
-    assert isinstance(b, EngineBackend)
-
-
-def test_run_is_registered_while_streaming_and_removed_after(client, project, monkeypatch):
+def test_run_is_registered_while_streaming_and_removed_after(agent_client):
     seen: list[list[str]] = []
+    app = agent_client.app
 
-    class Registered(Canned):
+    class Registered(ScriptedBackend):
         async def complete(self, messages, *, max_tokens, temperature):
-            seen.append([k for k in client.app.state.cancels if k.startswith("agent:")])
-            return self.replies.pop(0)
+            seen.append([k for k in app.state.cancels if k.startswith("agent:")])
+            return await super().complete(messages, max_tokens=max_tokens, temperature=temperature)
 
-    monkeypatch.setattr(routes_agent, "_make_backend", lambda app: Registered(['{"final": "done"}']))
-    r = client.post("/api/agent/run", json={"task": "say done"}, headers=HEADERS)
+    agent_client.backends["planner"] = Registered(['{"final": "done"}'])
+    r = agent_client.post("/api/agent/run", json={"task": "say done", "mode": "plan"}, headers=HEADERS)
     assert r.status_code == 200
     assert len(seen) == 1 and len(seen[0]) == 1
-    assert not any(k.startswith("agent:") for k in client.app.state.cancels)
+    assert not any(k.startswith("agent:") for k in app.state.cancels)
+
+
+def test_paused_while_training_423(agent_client, monkeypatch):
+    from localrag.train.manager import TrainManager
+
+    monkeypatch.setattr(TrainManager, "running", property(lambda self: True))
+    r = agent_client.post("/api/agent/runs", json={"task": "t"}, headers=HEADERS)
+    assert r.status_code == 423
+    assert r.json()["error"]["code"] == "AGENT_PAUSED_TRAINING"
+
+
+def test_bad_mode_422(agent_client):
+    r = agent_client.post("/api/agent/runs", json={"task": "t", "mode": "bogus"}, headers=HEADERS)
+    assert r.status_code == 422

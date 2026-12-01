@@ -6,7 +6,14 @@ import threading
 from importlib import resources
 from pathlib import Path
 
-MIGRATIONS = [(1, "001_init.sql"), (2, "002_usage.sql"), (3, "003_chat_summary.sql"), (4, "004_web.sql")]
+MIGRATIONS = [
+    (1, "001_init.sql"),
+    (2, "002_usage.sql"),
+    (3, "003_chat_summary.sql"),
+    (4, "004_web.sql"),
+    (5, "005_agent.sql"),
+    (6, "006_agent_trust.sql"),
+]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 _local = threading.local()
 

@@ -1,0 +1,24 @@
+# LocalRAG
+
+> Private document chat for Apple Silicon Macs: it answers questions about your own files with cited sources, and runs the model, the embedder and the index on your Mac.
+
+LocalRAG is a local RAG app with a FastAPI server bound to 127.0.0.1 and a browser UI. Install it with Homebrew, or run it from source with run.py. Start with install.md, then usage.md. agents.md is for AI coding agents working on this repo.
+
+## Docs
+
+- [Overview and features](index.md): what LocalRAG does, and the documentation map
+- [Install](install.md): Homebrew tap, trust, install, upgrade, uninstall, and running from source
+- [Usage](usage.md): the window, adding sources, token usage
+- [Training](training.md): feedback, corrections and optional LoRA training
+- [Web lookup](web-lookup.md): optional web search, permission and audit log
+- [Configuration](configuration.md): the data folder, reset and configuration files
+- [Security](security.md): the security model
+- [Troubleshooting](troubleshooting.md): first-start download, install failures and known limits
+- [Architecture](architecture.md): project layout and measured memory
+- [Development](development.md): tests, version bump policy and releasing
+- [Agents](agents.md): guide for AI coding agents, and the in-app agent
+
+## Optional
+
+- [Changelog](../CHANGELOG.md): release notes
+- [License](../LICENSE): MIT license

@@ -1,10 +1,10 @@
 """Entry point: `python -m localrag`. Starts the server on loopback and opens the browser."""
 from __future__ import annotations
 
-import argparse
 import logging
 import os
 import socket
+import sys
 import threading
 import time
 import urllib.request
@@ -77,12 +77,7 @@ def _open_when_ready(url: str, health: str, token: str) -> None:
             time.sleep(0.2)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="localrag")
-    parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
-    parser.add_argument("--port", type=int, default=None)
-    args = parser.parse_args()
-
+def serve(no_browser: bool = False, port: int | None = None) -> None:
     _restrict_data_permissions(DATA_DIR)
     _setup_logging()
     settings = load_settings()
@@ -90,18 +85,24 @@ def main() -> None:
     if apply_offline_env(settings.data_dir, settings.model.id, settings.embedding.id):
         print("Offline mode: models already cached; no network access.")
     host = settings.server.host
-    port = _pick_port(args.port or settings.server.port, host)
+    port = _pick_port(port or settings.server.port, host)
     settings.server.port = port
     token = new_token()
     app = create_app(settings, token)
 
     url = f"http://{host}:{port}/#t={token}"
-    if settings.server.open_browser and not args.no_browser:
+    if settings.server.open_browser and not no_browser:
         threading.Thread(
             target=_open_when_ready, args=(url, f"http://{host}:{port}/api/health", token), daemon=True
         ).start()
     print(f"LocalRAG running at {url}")
     uvicorn.run(app, host=host, port=port, workers=1, reload=False, access_log=False, log_level="info")
+
+
+def main() -> None:
+    from localrag.cli import main as cli_main
+
+    raise SystemExit(cli_main(sys.argv[1:]))
 
 
 if __name__ == "__main__":

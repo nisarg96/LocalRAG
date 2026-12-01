@@ -1,0 +1,61 @@
+/* Model download progress card. Uses only the tokens defined in style.css, so dark mode follows automatically. */
+
+.dl-progress {
+  margin: 8px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.dl-progress[hidden] { display: none; }
+
+.dl-progress-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dl-progress-bar {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.dl-progress-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--speed);
+}
+
+.dl-progress--indeterminate .dl-progress-fill {
+  width: 30%;
+  animation: dl-progress-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes dl-progress-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(333.334%); }
+}
+
+.dl-progress--error { border-color: var(--danger); }
+
+.dl-progress-status {
+  margin: 6px 0 0;
+  font-size: .9em;
+  color: var(--muted);
+}
+
+.dl-progress--error .dl-progress-status { color: var(--danger); }
+
+.dl-progress-retry { margin-top: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-progress-fill { transition: none; }
+  .dl-progress--indeterminate .dl-progress-fill { animation: none; }
+}

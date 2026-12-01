@@ -31,3 +31,23 @@ def test_write_path_also_indexes(settings):
                       HashEmbedder(384))
     row = conn.execute("SELECT status FROM documents WHERE uri = ?", (corrections.uri_for(9),)).fetchone()
     assert row["status"] == "indexed"
+
+
+def test_correction_is_reembedded_after_embedding_model_change(settings, docs_dir, job_id):
+    from localrag.ingest.pipeline import PIPELINE_VERSION, index_source
+
+    (docs_dir / "policy.md").write_text("Returns are accepted within 30 days of purchase.", encoding="utf-8")
+    conn = db.connect(settings.db_path)
+    sid = conn.execute("INSERT INTO sources(path, kind, created_at) VALUES (?, 'dir', 'now')",
+                       (str(docs_dir.resolve()),)).lastrowid
+    index_source(settings, sid, HashEmbedder(384), job_id)
+    _knowledge_feedback(settings, 11)
+    corrections.sync(settings, HashEmbedder(384))
+
+    settings.embedding.id = "another/embedder"
+    job2 = conn.execute("INSERT INTO jobs(kind, status, created_at) VALUES ('index', 'running', 'now')").lastrowid
+    index_source(settings, sid, HashEmbedder(384), job2)
+
+    row = conn.execute("SELECT pipeline_version FROM documents WHERE uri = ?",
+                       (corrections.uri_for(11),)).fetchone()
+    assert row["pipeline_version"] == PIPELINE_VERSION

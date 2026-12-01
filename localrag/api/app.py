@@ -24,6 +24,13 @@ from localrag.rag.embedder import make_embedder
 from localrag.security import LocalOnlyMiddleware
 
 NO_CACHE = {"Cache-Control": "no-cache"}  # browsers revalidate, so an app update is never hidden by a stale copy
+# Answers are model output rendered as Markdown (raw HTML passes through to DOMPurify). Text from a document or a
+# web snippet can steer that output, so the page may load nothing from other origins: an injected
+# <img src="https://...?q=..."> or CSS url() would otherwise send chat content off the machine without a click.
+# style-src keeps 'unsafe-inline' for style attributes the UI sets; img-src/font-src still bound any CSS url().
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "font-src 'self'; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; "
+       "base-uri 'none'; form-action 'self'")
 
 
 class _NoCacheStaticFiles(StaticFiles):
@@ -78,7 +85,7 @@ def create_app(
     # QoS never leaks into the default executor that chat retrieval uses.
     app.state.index_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="localrag-index",
                                                   initializer=set_thread_qos, initargs=(settings.ingest.index_qos,))
-    app.state.background: set[asyncio.Task] = set()  # strong refs to fire-and-forget tasks (asyncio holds them weakly)
+    app.state.background = set()  # set[asyncio.Task]: strong refs to fire-and-forget tasks (asyncio holds them weakly)
     app.state.train = TrainManager(settings, app.state.heavy)
     app.state.web_session_granted = False  # web permission "session": in memory, ends when the server stops
     app.state.web_client_factory = None    # tests inject an httpx client factory; None uses the real client
@@ -122,7 +129,7 @@ def create_app(
 
     @app.get("/")
     async def index() -> FileResponse:
-        return FileResponse(WEB_DIR / "index.html", headers=NO_CACHE)
+        return FileResponse(WEB_DIR / "index.html", headers={**NO_CACHE, "Content-Security-Policy": CSP})
 
     return app
 

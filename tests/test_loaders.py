@@ -215,6 +215,18 @@ def test_nested_archive_expanded_to_max_depth(settings, docs_dir, job_id):
     assert "outer.zip!/inner.zip!/deep.md" in docs  # max_depth = 2 allows one nested level
 
 
+def test_nested_archive_members_survive_an_unchanged_reindex(settings, docs_dir, job_id):
+    inner = _zip_bytes({"deep.md": b"Nested archives are expanded one level."})
+    (docs_dir / "outer.zip").write_bytes(_zip_bytes({"inner.zip": inner}))
+    sid = _add_source(settings, docs_dir)
+    index_source(settings, sid, HashEmbedder(384), job_id)
+    conn = db.connect(settings.db_path)
+    second = conn.execute("INSERT INTO jobs(kind, status, created_at) VALUES ('index', 'running', 'now')").lastrowid
+    stats = index_source(settings, sid, HashEmbedder(384), second)
+    assert stats["unchanged"] == 1 and stats["pruned"] == 0
+    assert "outer.zip!/inner.zip!/deep.md" in _docs(settings)
+
+
 def test_heic_and_legacy_formats_are_registered():
     from localrag.ingest.loaders import LOADERS
     assert LOADERS[".heic"] == "heic" and LOADERS[".doc"] == "legacy" and LOADERS[".rtf"] == "legacy"

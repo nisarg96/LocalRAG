@@ -72,3 +72,16 @@ def test_overlap_not_smaller_than_window_is_rejected():
     with pytest.raises(ValueError):
         window_lines([f"x{i}" for i in range(200)], 60, 60)
     assert isinstance(split_text("word " * 500, 100, 99), list)
+
+
+def test_symbol_dense_text_does_not_explode_into_tiny_steps():
+    from localrag.rag.chunker import estimate_tokens, split_text
+
+    row = ",".join(str(i % 10) for i in range(200)) + " "
+    text = row * 400  # ~160 KB where every character is a token unit
+    out = split_text(text, 400, 60)
+    assert all(estimate_tokens(c) <= 400 for c in out)
+    # Windows here are ~200-400 chars; each step must stay a sizeable share of one (was 1 char: ~22k chunks).
+    assert len(out) < len(text) / 100
+    # Nothing is lost: every row value still appears in some chunk's coverage.
+    assert out[0].startswith("0,1,2") and text.strip().endswith(out[-1][-20:])

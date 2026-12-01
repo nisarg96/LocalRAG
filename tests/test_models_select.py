@@ -20,6 +20,15 @@ def test_select_validates_and_refuses_while_busy(client, settings, monkeypatch, 
     assert r.status_code == 409 and r.json()["error"]["code"] == "JOB_RUNNING"
 
 
+def test_busy_while_a_model_is_loading(client, monkeypatch):
+    from localrag.models_progress import ProgressTracker
+
+    t = ProgressTracker()
+    t.set_state("loading")
+    monkeypatch.setattr(routes_models, "get_tracker", lambda: t)
+    assert routes_models._busy(client.app) == "a model is loading"
+
+
 def test_select_saves_choice_and_clears_active_adapter(client, settings, monkeypatch, tmp_path):
     import yaml
     from localrag import db

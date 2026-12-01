@@ -18,6 +18,12 @@ def test_api_wrong_token_is_403(client):
     assert r.status_code == 403
 
 
+def test_api_non_ascii_token_is_403(client):
+    r = client.get("/api/health", headers={"X-LocalRAG-Token": "caf\u00e9".encode("latin-1")})
+    assert r.status_code == 403
+    assert r.json()["error"]["code"] == "BAD_TOKEN"
+
+
 def test_bad_host_is_403(client):
     r = client.get("/api/health", headers={"X-LocalRAG-Token": TOKEN, "Host": "evil.example"})
     assert r.status_code == 403
@@ -52,3 +58,13 @@ def test_restrict_data_permissions(tmp_path):
         assert stat.S_IMODE(os.stat(d / "new.txt").st_mode) & 0o077 == 0
     finally:
         os.umask(prev)
+
+
+def test_index_page_has_csp_that_blocks_remote_loads(client):
+    """Answers are rendered Markdown; a prompt-injected <img src=https://...> must not reach the network."""
+    csp = client.get("/").headers.get("content-security-policy", "")
+    directives = dict(d.strip().split(" ", 1) for d in csp.split(";") if d.strip())
+    assert directives.get("default-src") == "'self'"
+    assert directives.get("img-src") == "'self' data:"
+    assert directives.get("connect-src") == "'self'"
+    assert "'unsafe-eval'" not in csp and "http" not in csp

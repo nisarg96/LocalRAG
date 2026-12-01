@@ -32,7 +32,8 @@ def _rows(conn, sql: str, args: tuple = ()) -> list[dict[str, Any]]:
 
 def summary(conn, days: int, context_window: int) -> dict[str, Any]:
     """Totals, per-kind breakdown, daily series, chat efficiency and the heaviest chats for the last `days` days."""
-    since = f"datetime('now', '-{int(days)} days')"
+    # created_at is ISO 8601 with a "T" (util.now_iso); datetime('now') uses a space and would compare wrongly.
+    since = f"strftime('%Y-%m-%dT%H:%M:%S', 'now', '-{int(days)} days')"
     totals = _rows(conn, f"SELECT COUNT(*) AS calls, COALESCE(SUM(tokens_in),0) AS tokens_in, "
                          f"COALESCE(SUM(tokens_out),0) AS tokens_out FROM usage_events WHERE created_at >= {since}")[0]
     totals["tokens_total"] = totals["tokens_in"] + totals["tokens_out"]

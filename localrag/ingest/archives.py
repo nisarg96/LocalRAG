@@ -1,7 +1,8 @@
 """Archive reader for zip and tar (.tar, .tgz, .tar.gz). Members are read into memory; nothing is extracted to disk.
 
 Guards: member count, total uncompressed size, zip compression ratio, zip-slip and absolute paths,
-encrypted zip members, and tar links/devices. Nested archives are not expanded (depth 1 only).
+encrypted zip members, and tar links/devices. This module reads one level; the pipeline expands nested
+archives up to ingest.archives.max_depth.
 An archive that trips a whole-archive guard is rejected with ArchiveRejected. A damaged member is skipped;
 a damaged archive is rejected.
 """

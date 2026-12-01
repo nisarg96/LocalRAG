@@ -208,7 +208,8 @@ async def _run_index_job(app, job_id: int, source_ids: list[int] | None, cancel:
         try:
             app.state.current_job_id = job_id
             conn.execute("UPDATE jobs SET status='running', started_at=? WHERE id=?", (now_iso(), job_id))
-            ids = source_ids or [r["id"] for r in conn.execute("SELECT id FROM sources WHERE enabled = 1 AND path NOT LIKE 'localrag://%'")]
+            # None means every enabled source; an explicit empty list means none.
+            ids = source_ids if source_ids is not None else [r["id"] for r in conn.execute("SELECT id FROM sources WHERE enabled = 1 AND path NOT LIKE 'localrag://%'")]
             loop = asyncio.get_running_loop()
             for sid in ids:
                 summary[str(sid)] = await loop.run_in_executor(app.state.index_executor, functools.partial(

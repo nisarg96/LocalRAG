@@ -144,3 +144,33 @@ def test_sibling_sharing_data_dir_name_prefix_is_allowed(tmp_path):
     sibling = tmp_path / "data-other"
     sibling.mkdir()
     assert is_forbidden_source(str(sibling), str(data), str(tmp_path / "proj")) is None
+
+
+def test_index_with_empty_source_ids_indexes_nothing(client, settings, docs_dir):
+    import time
+
+    (docs_dir / "a.txt").write_text("alpha", encoding="utf-8")
+    r = client.post("/api/sources", json={"path": str(docs_dir), "index_now": False}, headers=HEADERS)
+    assert r.status_code == 201
+    job_id = client.post("/api/index", json={"source_ids": []}, headers=HEADERS).json()["job_id"]
+    for _ in range(100):
+        job = client.get(f"/api/jobs/{job_id}", headers=HEADERS).json()
+        if job["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.05)
+    assert job["status"] == "succeeded"
+    assert db.connect(settings.db_path).execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 0
+
+
+def test_parent_folder_does_not_index_credential_folders(settings, tmp_path_factory, job_id, monkeypatch):
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    (home / "Library" / "Keychains").mkdir(parents=True)
+    (home / "Library" / "Keychains" / "notes.txt").write_text("secret", encoding="utf-8")
+    (home / "todo.md").write_text("buy milk", encoding="utf-8")
+    conn = db.connect(settings.db_path)
+    sid = conn.execute("INSERT INTO sources(path, kind, created_at) VALUES (?, 'dir', 'now')",
+                       (str(home),)).lastrowid
+    index_source(settings, sid, HashEmbedder(384), job_id)
+    names = {r[0] for r in conn.execute("SELECT rel_path FROM documents")}
+    assert names == {"todo.md"}

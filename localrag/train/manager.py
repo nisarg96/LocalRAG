@@ -47,14 +47,18 @@ class TrainManager:
         self._thread: threading.Thread | None = None
         self.state: dict[str, Any] = {"state": "idle"}
         self._tokenizer = None
+        self._tokenizer_model: str | None = None
 
     @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
     def tokenizer(self):
-        if self._tokenizer is None:
-            self._tokenizer = _load_tokenizer(self.settings.model.id)
+        # Keyed by model id: after a model switch the old tokenizer would mis-measure example lengths.
+        model_id = self.settings.model.id
+        if self._tokenizer is None or self._tokenizer_model != model_id:
+            self._tokenizer = _load_tokenizer(model_id)
+            self._tokenizer_model = model_id
         return self._tokenizer
 
     def preview(self) -> dict[str, Any]:

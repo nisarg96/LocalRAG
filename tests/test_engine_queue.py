@@ -35,3 +35,23 @@ def test_queued_generation_with_cancel_set_still_completes(monkeypatch):
     assert seen == []
     assert result["finish_reason"] == "cancelled"
     eng.shutdown()
+
+
+def test_failed_load_leaves_error_state_not_loading(monkeypatch):
+    """A load that raises must not leave the engine reporting 'loading' (chat and retry would stay blocked)."""
+    import pytest
+
+    mlx_lm = pytest.importorskip("mlx_lm")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("out of memory")
+
+    monkeypatch.setattr(mlx_lm, "load", boom)
+    eng = MlxEngine("unused-model")
+    try:
+        with pytest.raises(RuntimeError):
+            asyncio.run(eng.load())
+        assert eng.state.state == "error"
+        assert "out of memory" in (eng.state.error or "")
+    finally:
+        eng.shutdown()

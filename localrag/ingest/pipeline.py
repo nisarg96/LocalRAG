@@ -29,6 +29,7 @@ from localrag.ingest.loaders import LoadOptions, LoadSkip, Segment, load_segment
 from localrag.ingest.pacing import JobCancelled, PacedEmbedder, Pacer
 from localrag.ingest.scanner import iter_files
 from localrag.rag.chunker import Piece, estimate_tokens, split_text, window_lines
+from localrag.security import CREDENTIAL_DIRS
 from localrag.util import now_iso, sha256_file
 
 
@@ -208,8 +209,10 @@ def _index_blob(conn, settings: Settings, source_id: int, uri: str, rel: str, ex
 
 
 def _touch(conn, doc_id: int, job_id: int) -> None:
-    """Mark a document and its archive children as seen in this job, so pruning keeps them."""
-    conn.execute("UPDATE documents SET last_seen_job = ? WHERE id = ? OR parent_id = ?", (job_id, doc_id, doc_id))
+    """Mark a document and all its archive descendants (nested archives too) as seen, so pruning keeps them."""
+    conn.execute(
+        "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT d.id FROM documents d JOIN tree ON d.parent_id = tree.id) "
+        "UPDATE documents SET last_seen_job = ? WHERE id IN (SELECT id FROM tree)", (doc_id, job_id))
 
 
 def _index_archive(conn, settings: Settings, source_id: int, uri: str, rel: str, ext: str,
@@ -370,7 +373,8 @@ def _scan(settings: Settings, src, root: Path, pacer: Pacer,
         respect_gitignore=settings.ingest.respect_gitignore,
         excludes=json.loads(src["exclude_json"] or "[]"),
         includes=json.loads(src["include_json"] or "[]"),
-        skip_roots=[settings.data_dir],
+        # Same folders add_source refuses as a source; a parent folder (e.g. ~) must not reach them either.
+        skip_roots=[settings.data_dir, *(Path(d).expanduser() for d in CREDENTIAL_DIRS)],
         errors=walk_errors,
     ):
         found.append(path)

@@ -45,3 +45,16 @@ def test_usage_rejects_unknown_kind(settings):
     conn = db.connect(settings.db_path)
     with pytest.raises(ValueError):
         usage.record(conn, kind="bogus", ref=None, model_id=None, adapter=None, tokens_in=0, tokens_out=0)
+
+
+def test_usage_window_excludes_rows_older_than_cutoff_on_boundary_day(settings):
+    from datetime import UTC, datetime, timedelta
+
+    db.migrate(settings.db_path)
+    conn = db.connect(settings.db_path)
+    conn.execute("DELETE FROM usage_events")
+    old = (datetime.now(UTC) - timedelta(days=7, minutes=1)).isoformat(timespec="seconds")
+    conn.execute("INSERT INTO usage_events(created_at, kind, tokens_in, tokens_out) VALUES (?, 'chat', 5, 5)", (old,))
+    usage.record(conn, kind="chat", ref=None, model_id="m", adapter=None, tokens_in=1, tokens_out=1)
+    out = usage.summary(conn, 7, 32768)
+    assert out["totals"]["calls"] == 1

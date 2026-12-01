@@ -31,8 +31,11 @@ class SelectIn(BaseModel):
 def _busy(app) -> str | None:
     # A download started at startup must finish before a switch or retry: both would otherwise move the
     # shared progress tracker through an invalid transition while its download thread is still writing.
-    if get_tracker().snapshot().state in ("queued", "downloading", "verifying"):
+    state = get_tracker().snapshot().state
+    if state in ("queued", "downloading", "verifying"):
         return "a model download is in progress"
+    if state == "loading":  # a second load would race engine.load() and fail the tracker (loading -> queued)
+        return "a model is loading"
     if app.state.train.running:
         return "training is running"
     if app.state.heavy.locked():

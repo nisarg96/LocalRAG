@@ -18,6 +18,12 @@ def test_api_wrong_token_is_403(client):
     assert r.status_code == 403
 
 
+def test_api_non_ascii_token_is_403(client):
+    r = client.get("/api/health", headers={"X-LocalRAG-Token": "caf\u00e9".encode("latin-1")})
+    assert r.status_code == 403
+    assert r.json()["error"]["code"] == "BAD_TOKEN"
+
+
 def test_bad_host_is_403(client):
     r = client.get("/api/health", headers={"X-LocalRAG-Token": TOKEN, "Host": "evil.example"})
     assert r.status_code == 403

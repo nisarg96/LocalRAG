@@ -25,7 +25,7 @@ def new_token() -> str:
 class LocalOnlyMiddleware:
     def __init__(self, app: ASGIApp, token: str, port: int):
         self.app = app
-        self.token = token
+        self.token = token.encode("utf-8")
         self.allowed_hosts = {f"{h}:{port}" for h in ALLOWED_HOSTS} | ALLOWED_HOSTS
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -38,11 +38,10 @@ class LocalOnlyMiddleware:
             await self._deny(scope, receive, send, "BAD_HOST")
             return
         path: str = scope.get("path", "")
-        if path.startswith("/api/"):
-            supplied = headers.get(TOKEN_HEADER, b"").decode("latin-1")
-            if not hmac.compare_digest(supplied, self.token):
-                await self._deny(scope, receive, send, "BAD_TOKEN")
-                return
+        # Compare bytes: compare_digest raises TypeError on non-ASCII str input.
+        if path.startswith("/api/") and not hmac.compare_digest(headers.get(TOKEN_HEADER, b""), self.token):
+            await self._deny(scope, receive, send, "BAD_TOKEN")
+            return
         await self.app(scope, receive, send)
 
     async def _deny(self, scope: Scope, receive: Receive, send: Send, code: str) -> None:

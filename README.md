@@ -5,11 +5,10 @@ all run locally. The browser UI talks to a FastAPI server bound to `127.0.0.1`. 
 downloaded once, nothing leaves the machine unless you allow a web search for a question. Web search is optional
 and only sends the search text you approve (see [Web lookup](#web-lookup)).
 
-![Chat with citations](docs/screenshots/chat-with-citations.png)
+![The window: chat history and search, the conversation, and the sources, training and usage panels](docs/screenshots/overview.png)
 
-Each answer cites the source chunks it came from. Click a citation to jump to the snippet.
-
-![Sidebar: sources, training and token usage](docs/screenshots/sidebar-sources-training-usage.png)
+Each answer cites the source chunks it came from. Click a citation to jump to the snippet, and copy the whole answer
+or any code block with its button.
 
 ## Features
 
@@ -23,7 +22,12 @@ Each answer cites the source chunks it came from. Click a citation to jump to th
   quality checks before it can be activated (see [Training](#training)).
 - **Token usage panel.** Real token counts for chat, training and probe runs, with per-day charts and
   chat efficiency figures.
-- **Model choice.** Pick a curated MLX model from the sidebar, or any MLX model already in your Hugging Face cache.
+- **Model choice.** Pick a curated MLX model from the selector above the message box, or any MLX model already in
+  your Hugging Face cache.
+- **Three-column window.** Chat history and search on the left, the conversation in the middle, and the sources,
+  training, token usage and web access panels on the right. Each section collapses and remembers its state.
+- **Chat search and copy.** Search past chats by title or message text. Copy a whole answer, or a code block, with
+  one click; the button confirms with *Copied*.
 - **Optional web lookup.** Questions that need live information (weather, news, prices) can use DuckDuckGo
   search snippets, only after you allow it. Every request is logged locally.
 
@@ -49,9 +53,22 @@ On the first start the model (about 2 GB) and the embedder (about 130 MB) are do
 once, `data/models_ready.json` is written and later starts set `HF_HUB_OFFLINE=1`, so the models make no network
 access. The only other outbound request is a web search you have allowed (see [Web lookup](#web-lookup)).
 
+## The window
+
+- **Left:** chat history. Use **Search chats…** to find a chat by its title or any message text. **New chat** starts
+  a fresh one. **Rename** and **Delete** are under each chat.
+- **Middle:** the conversation. The composer has the model selector above the message box, with the model status
+  beside it. Answers show **Copy answer**, **Helpful** / **Not helpful**, and the numbered sources.
+- **Right:** **Sources**, **Training**, **Token usage** and **Web access**. Click a heading to collapse it. The
+  window remembers which sections were open.
+
+On a narrow window the right-hand panels move below the conversation.
+
+![The right-hand panels: sources, training, token usage](docs/screenshots/right-panel.png)
+
 ## Adding sources
 
-Use **Choose folder…** or **Choose file…** in the sidebar, or paste a path and press **Add**.
+Use **Choose folder…** or **Choose file…** in the **Sources** panel on the right, or paste a path and press **Add**.
 
 - Hidden files and dependency folders (`node_modules`, `.git`, `.venv`, `build`, and similar) are skipped.
 - `.gitignore` in the source root is respected.
@@ -60,8 +77,11 @@ Use **Choose folder…** or **Choose file…** in the sidebar, or paste a path a
 - Changes to files are picked up on reindex. Unchanged files are skipped.
 - Indexing runs in the background so the Mac stays responsive. It uses a lower-priority thread, works at most half
   the time (`ingest.index_duty` in `config.yaml`; 1.0 = full speed), and waits while a chat answer is being
-  generated. **Pause** and **Resume** appear next to the progress line. A cancelled or interrupted run resumes
-  where it stopped, because files already indexed are skipped.
+  generated. **Pause**, **Resume** and **Cancel** appear under the Sources list, and a thin bar across the top of
+  the window shows the progress. A cancelled or interrupted run resumes where it stopped, because files already
+  indexed are skipped.
+
+![Indexing with the progress bar across the top and Cancel under Sources](docs/screenshots/indexing.png)
 
 ## Feedback and training
 
@@ -105,6 +125,8 @@ question needs live information, the permission dialog asks you at that point.
 
 **Permission.** Before any request is sent, the app shows a dialog with the exact search text that will be sent,
 and the reason it asked. The choices:
+
+![Permission dialog showing the exact search text](docs/screenshots/web-dialog.png)
 
 | Choice | Effect |
 |---|---|

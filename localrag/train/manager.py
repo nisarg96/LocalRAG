@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,14 @@ class TrainManager:
         self.state: dict[str, Any] = {"state": "idle"}
         self._tokenizer = None
         self._tokenizer_model: str | None = None
+        self._before_hook: Callable[[], bool] | None = None
+        self._after_hook: Callable[[bool], None] | None = None
+
+    def set_engine_hooks(self, before: Callable[[], bool] | None, after: Callable[[bool], None] | None) -> None:
+        """before() runs first in a job and returns True when it released the chat model; after(unloaded) runs
+        last, before the heavy-job slot is released, so the model can be loaded again."""
+        self._before_hook = before
+        self._after_hook = after
 
     @property
     def running(self) -> bool:
@@ -137,7 +146,13 @@ class TrainManager:
     def _run(self, job_id: int, version: str, adir: Path) -> None:
         conn = db.connect(self.settings.db_path)
         status, error = "failed", None
+        unloaded = False
         try:
+            if self._before_hook is not None:
+                try:
+                    unloaded = bool(self._before_hook())
+                except Exception:  # a failed unload must not stop training; the model stays loaded
+                    log.exception("could not release the chat model before training %s", version)
             adir.mkdir(parents=True, exist_ok=True)
             tokenizer = self.tokenizer()
             plan = dataset.select(conn, self.settings, tokenizer=tokenizer)
@@ -211,6 +226,11 @@ class TrainManager:
                                  ("cancelled" if status == "cancelled" else "failed", error, now_iso(), job_id))
                     self._update_state(state="cancelled" if status == "cancelled" else "failed", error=error)
             finally:
+                try:
+                    if self._after_hook is not None:
+                        self._after_hook(unloaded)
+                except Exception:  # a failed reload is logged; the slot must still be released
+                    log.exception("could not reload the chat model after training %s", version)
                 self.heavy.release()
 
     def _run_worker(self, cfg_path: Path, log_path: Path) -> int:

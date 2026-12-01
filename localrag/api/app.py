@@ -24,6 +24,13 @@ from localrag.rag.embedder import make_embedder
 from localrag.security import LocalOnlyMiddleware
 
 NO_CACHE = {"Cache-Control": "no-cache"}  # browsers revalidate, so an app update is never hidden by a stale copy
+# Answers are model output rendered as Markdown (raw HTML passes through to DOMPurify). Text from a document or a
+# web snippet can steer that output, so the page may load nothing from other origins: an injected
+# <img src="https://...?q=..."> or CSS url() would otherwise send chat content off the machine without a click.
+# style-src keeps 'unsafe-inline' for style attributes the UI sets; img-src/font-src still bound any CSS url().
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "font-src 'self'; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; "
+       "base-uri 'none'; form-action 'self'")
 
 
 class _NoCacheStaticFiles(StaticFiles):
@@ -122,7 +129,7 @@ def create_app(
 
     @app.get("/")
     async def index() -> FileResponse:
-        return FileResponse(WEB_DIR / "index.html", headers=NO_CACHE)
+        return FileResponse(WEB_DIR / "index.html", headers={**NO_CACHE, "Content-Security-Policy": CSP})
 
     return app
 

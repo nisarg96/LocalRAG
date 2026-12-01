@@ -51,10 +51,17 @@ def _source_dict(n: int, hit: Hit) -> dict[str, Any]:
     }
 
 
-def _fixed_reply(conn, chat_id: str, seq: int, message: str, text: str, gen: dict[str, Any],
+def _last_seq(conn, chat_id: str) -> int:
+    """Read right before inserting, with no await in between: another turn in this chat may have finished
+    while the request awaited (web search, summary), and a stale seq would break UNIQUE(chat_id, seq)."""
+    return conn.execute("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()[0]
+
+
+def _fixed_reply(conn, chat_id: str, message: str, text: str, gen: dict[str, Any],
                  model_id: str, web: dict[str, Any] | None) -> EventSourceResponse:
     """Store and stream a reply that does not come from the model (no generation, no usage record)."""
     now = now_iso()
+    seq = _last_seq(conn, chat_id)
     user_id, asst_id = new_id(), new_id()
     conn.execute("INSERT INTO messages(id, chat_id, seq, role, content, status, created_at) "
                  "VALUES (?, ?, ?, 'user', ?, 'complete', ?)", (user_id, chat_id, seq + 1, message, now))
@@ -116,10 +123,8 @@ async def chat(body: ChatIn, request: Request) -> EventSourceResponse:
     now = now_iso()
     chat_id = body.chat_id
     chat_id_existed = bool(chat_id)
-    if chat_id:
-        if not conn.execute("SELECT 1 FROM chats WHERE id = ?", (chat_id,)).fetchone():
-            raise AppError("NOT_FOUND", 404, "chat not found")
-        seq = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()[0]
+    if chat_id and not conn.execute("SELECT 1 FROM chats WHERE id = ?", (chat_id,)).fetchone():
+        raise AppError("NOT_FOUND", 404, "chat not found")
 
     # Web lookup is decided before anything is written: a permission request must leave no chat rows.
     web = web_flow.plan(conn, app.state, chat_id, body.message, body.options.web, body.options.web_decision)
@@ -132,18 +137,17 @@ async def chat(body: ChatIn, request: Request) -> EventSourceResponse:
         chat_id = new_id()
         conn.execute("INSERT INTO chats(id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
                      (chat_id, body.message[:60], now, now))
-        seq = 0
 
     web_meta, web_hits = web.meta(), []
     if web.action == "clarify":
-        return _fixed_reply(conn, chat_id, seq, body.message, web_flow.CLARIFY_TEXT,
+        return _fixed_reply(conn, chat_id, body.message, web_flow.CLARIFY_TEXT,
                             {"finish_reason": web_flow.CLARIFY_FINISH, "time_hint": web.time_hint}, s.model.id,
                             web_meta)
     if web.action == "search":
         outcome = await web_flow.run_search(conn, chat_id, web, app.state.web_client_factory)
         web_meta = {"status": outcome.status, "query": web.query, "result_count": len(outcome.results)}
         if not outcome.results:  # say so; never let the model answer a live question without the results
-            return _fixed_reply(conn, chat_id, seq, body.message, web_flow.failure_text(web.query, outcome),
+            return _fixed_reply(conn, chat_id, body.message, web_flow.failure_text(web.query, outcome),
                                 {"finish_reason": "web_" + outcome.status}, s.model.id, web_meta)
         web_hits = [web_flow.WebHit(r) for r in outcome.results]
 
@@ -151,6 +155,7 @@ async def chat(body: ChatIn, request: Request) -> EventSourceResponse:
     summary = await refresh_summary(engine, conn, s, chat_id) if chat_id_existed else None
     history = _history(conn, chat_id, KEEP_VERBATIM_EXCHANGES)
     user_id, asst_id = new_id(), new_id()
+    seq = _last_seq(conn, chat_id)
     conn.execute(
         "INSERT INTO messages(id, chat_id, seq, role, content, status, created_at) "
         "VALUES (?, ?, ?, 'user', ?, 'complete', ?)",

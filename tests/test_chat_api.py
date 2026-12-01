@@ -85,3 +85,26 @@ def test_chat_unknown_chat_id_404(client):
 def test_chat_requires_token(client):
     r = client.post("/api/chat", json={"message": "hi"})
     assert r.status_code == 403
+
+
+def test_turn_finishing_during_summary_does_not_collide_on_seq(client, settings, monkeypatch):
+    """Another turn in the same chat may finish while this request awaits; seq must be read after that."""
+    from localrag import db
+    from localrag.api import routes_chat
+
+    with client.stream("POST", "/api/chat", json={"message": "first"}, headers=HEADERS) as resp:
+        chat_id = _events(resp)[0][1]["chat_id"]
+    conn = db.connect(settings.db_path)
+
+    async def concurrent_turn(engine, conn_, s, cid):
+        conn_.execute("INSERT INTO messages(id, chat_id, seq, role, content, status, created_at) "
+                      "VALUES ('x1', ?, 3, 'user', 'other tab', 'complete', 'now'), "
+                      "('x2', ?, 4, 'assistant', 'reply', 'complete', 'now')", (cid, cid))
+        return None
+
+    monkeypatch.setattr(routes_chat, "refresh_summary", concurrent_turn)
+    with client.stream("POST", "/api/chat", json={"chat_id": chat_id, "message": "second"}, headers=HEADERS) as resp:
+        assert resp.status_code == 200, resp.read()
+        assert [e for e, _ in _events(resp)][-1] == "done"
+    seqs = [r[0] for r in conn.execute("SELECT seq FROM messages WHERE chat_id = ? ORDER BY seq", (chat_id,))]
+    assert seqs == [1, 2, 3, 4, 5, 6]

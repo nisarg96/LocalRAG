@@ -307,3 +307,15 @@ def test_failed_activation_without_previous_clears_flag(client, settings, monkey
     r = client.post("/api/adapters/activate", json={"version": "v002"}, headers=HEADERS)
     assert r.status_code == 503
     assert client.get("/api/adapters", headers=HEADERS).json()["active"] == "v000"
+
+
+def test_tokenizer_follows_a_model_switch(settings, monkeypatch):
+    import threading
+
+    from localrag.train import manager
+
+    monkeypatch.setattr(manager, "_load_tokenizer", lambda model_id: f"tok:{model_id}")
+    mgr = manager.TrainManager(settings, threading.Lock())
+    assert mgr.tokenizer() == f"tok:{settings.model.id}"
+    settings.model.id = "mlx-community/Llama-3.2-3B-Instruct-4bit"
+    assert mgr.tokenizer() == "tok:mlx-community/Llama-3.2-3B-Instruct-4bit"

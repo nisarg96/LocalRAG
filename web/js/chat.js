@@ -445,7 +445,8 @@ export function initChat() {
   els.form.addEventListener("submit", (event) => {
     event.preventDefault();
     const text = els.input.value.trim();
-    if (!text) return;
+    // While a reply streams (or the model is not ready) send() would ignore the message: keep it in the box.
+    if (!text || state.active || !state.ready) return;
     els.input.value = "";
     autosize();
     send(text);

@@ -35,7 +35,7 @@ class EmbeddingCfg(BaseModel):
     id: str = "BAAI/bge-small-en-v1.5"
     dim: int = 384
     backend: str = "mlx"
-    batch_size: int = 32
+    batch_size: int = 8
     batch_tokens: int = 1536      # MLX: cap on padded tokens per GPU batch (bounds peak memory); 0 = no cap
     query_prefix: str = "Represent this sentence for searching relevant passages: "
 
@@ -98,9 +98,9 @@ class TrainProfile(BaseModel):
 def _default_profiles() -> dict[str, TrainProfile]:
     return {
         "3b": TrainProfile(num_layers=16, max_seq_length=4096, rank=8, scale=20.0, dropout=0.05,
-                           learning_rate=2e-5, epochs=3, min_iters=30, max_iters=400),
+                           learning_rate=2e-5, epochs=3, min_iters=50, max_iters=400),
         "7b": TrainProfile(num_layers=8, max_seq_length=3072, rank=8, scale=20.0, dropout=0.05,
-                           learning_rate=2e-5, epochs=3, min_iters=30, max_iters=400),
+                           learning_rate=2e-5, epochs=3, min_iters=50, max_iters=400),
     }
 
 

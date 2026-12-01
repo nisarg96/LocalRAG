@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hmac
 import secrets
+import sys
 
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -52,19 +53,29 @@ class LocalOnlyMiddleware:
         await resp(scope, receive, send)
 
 
+def _comparable(path: str) -> str:
+    """Resolve a path for comparison. macOS (APFS) is case-insensitive by default, so casefold there."""
+    import os
+
+    norm = os.path.normcase(os.path.realpath(path))
+    if sys.platform == "darwin":
+        norm = norm.casefold()
+    return norm
+
+
 def is_forbidden_source(path: str, data_dir: str, project_root: str) -> str | None:
     """Return a reason string if a path must not be indexed; None if allowed."""
     import os
 
-    real = os.path.realpath(path)
-    if real == os.path.realpath("/"):
+    real = _comparable(path)
+    if real == _comparable("/"):
         return "filesystem root cannot be a source"
-    if real == os.path.realpath(data_dir) or real.startswith(os.path.realpath(data_dir) + os.sep):
+    if real == _comparable(data_dir) or real.startswith(_comparable(data_dir) + os.sep):
         return "the app data directory cannot be a source"
-    if real == os.path.realpath(project_root):
+    if real == _comparable(project_root):
         return "the app project directory cannot be a source"
     for d in CREDENTIAL_DIRS:
-        cred = os.path.realpath(os.path.expanduser(d))
+        cred = _comparable(os.path.expanduser(d))
         if real == cred or real.startswith(cred + os.sep):
             return "credential folders (.ssh, .gnupg, .aws, Keychains) cannot be a source"
     return None

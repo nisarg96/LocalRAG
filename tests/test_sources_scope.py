@@ -1,3 +1,6 @@
+import sys
+
+import pytest
 from fastapi.testclient import TestClient
 
 from localrag import db
@@ -110,3 +113,34 @@ def test_ordinary_home_folder_is_allowed(tmp_path):
 
     assert is_forbidden_source(os.path.expanduser("~/Documents"), str(tmp_path / "data"),
                                str(tmp_path / "proj")) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="case-insensitive filesystem check is macOS-only")
+def test_case_variant_of_data_dir_is_forbidden(tmp_path):
+    from localrag.security import is_forbidden_source
+
+    data = tmp_path / "data"
+    (data / "sub").mkdir(parents=True)
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    assert is_forbidden_source(str(tmp_path / "DATA"), str(data), str(proj)) is not None
+    assert is_forbidden_source(str(tmp_path / "DATA" / "SUB"), str(data), str(proj)) is not None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="case-insensitive filesystem check is macOS-only")
+def test_case_variant_of_project_root_is_forbidden(tmp_path):
+    from localrag.security import is_forbidden_source
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    assert is_forbidden_source(str(tmp_path / "PROJ"), str(tmp_path / "data"), str(proj)) is not None
+
+
+def test_sibling_sharing_data_dir_name_prefix_is_allowed(tmp_path):
+    from localrag.security import is_forbidden_source
+
+    data = tmp_path / "data"
+    data.mkdir()
+    sibling = tmp_path / "data-other"
+    sibling.mkdir()
+    assert is_forbidden_source(str(sibling), str(data), str(tmp_path / "proj")) is None

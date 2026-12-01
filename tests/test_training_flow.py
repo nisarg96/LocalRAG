@@ -224,3 +224,86 @@ def test_corrections_view_lists_knowledge_corrections(client, settings):
     data = client.get("/api/corrections", headers=HEADERS).json()
     assert data["read_only"] is True and data["count"] == 1
     assert data["items"][0]["correction"] == "The Berlin store opens at nine"
+
+
+def test_tokens_counts_batchencoding_like_results():
+    from collections import UserDict
+
+    class Tok:
+        def apply_chat_template(self, messages, tokenize, add_generation_prompt):
+            return UserDict({"input_ids": [0] * 3000, "attention_mask": [1] * 3000})
+
+    assert dataset._tokens(Tok(), {"messages": [{"role": "user", "content": "q"}]}) == 3000
+
+
+def test_holdout_question_is_not_also_trained(settings):
+    conn = db.connect(settings.db_path)
+    _seed(conn, 6, kind="style", chat_prefix="s",
+          correction="Returns are accepted within 30 days of purchase for a full refund")
+    ids = [r["id"] for r in conn.execute("SELECT id FROM feedback ORDER BY id")]
+    conn.execute("UPDATE feedback SET prompt_json = (SELECT prompt_json FROM feedback WHERE id = ?) WHERE id = ?",
+                 (ids[0], ids[4]))
+    plan = dataset.select(conn, settings)
+    train_keys = {dataset._question_key(r["prompt"]) for r in plan.style}
+    held_keys = {dataset._question_key(r["prompt"]) for r in plan.holdout}
+    assert not (train_keys & held_keys)
+    assert plan.counts["style_corrections"] == 6
+
+
+def test_holdout_probe_failure_is_reported_not_raised(settings, tmp_path, monkeypatch):
+    mgr = TrainManager(settings, threading.Lock())
+    monkeypatch.setattr(mgr, "_generate_for", lambda adir, label, prompts, adapter_path: ([], {}))
+    held = mgr._holdout(tmp_path, [{"prompt": [{"role": "user", "content": "q"}],
+                                    "correction": "returns accepted within thirty days"}])
+    assert held["signal"] == "probe_failed"
+
+
+def test_holdout_adapter_probe_failure_is_reported(settings, tmp_path, monkeypatch):
+    mgr = TrainManager(settings, threading.Lock())
+
+    def fake(adir, label, prompts, adapter_path):
+        return (["zzz"], {}) if label == "holdout_base" else ([], {})
+
+    monkeypatch.setattr(mgr, "_generate_for", fake)
+    held = mgr._holdout(tmp_path, [{"prompt": [{"role": "user", "content": "q"}],
+                                    "correction": "returns accepted within thirty days"}])
+    assert held["signal"] == "probe_failed"
+
+
+def _two_active_ready(conn, settings):
+    conn.execute("INSERT INTO adapters(version, base_model, path, status, is_active, created_at) "
+                 "VALUES ('v001', ?, '/a1', 'ready', 1, 'now')", (settings.model.id,))
+    conn.execute("INSERT INTO adapters(version, base_model, path, status, is_active, created_at) "
+                 "VALUES ('v002', ?, '/a2', 'ready', 0, 'now')", (settings.model.id,))
+
+
+def test_failed_activation_restores_previous_adapter(client, settings, monkeypatch):
+    conn = db.connect(settings.db_path)
+    _two_active_ready(conn, settings)
+    loads = []
+
+    async def fake(adapter_path=None, adapter=None):
+        if adapter == "v002":
+            raise RuntimeError("corrupt")
+        loads.append(adapter)
+        client.app.state.engine.state.adapter = adapter
+
+    monkeypatch.setattr(client.app.state.engine, "load", fake)
+    r = client.post("/api/adapters/activate", json={"version": "v002"}, headers=HEADERS)
+    assert r.status_code == 503
+    assert client.get("/api/adapters", headers=HEADERS).json()["active"] == "v001"
+    assert loads[-1] == "v001"
+
+
+def test_failed_activation_without_previous_clears_flag(client, settings, monkeypatch):
+    conn = db.connect(settings.db_path)
+    _two_active_ready(conn, settings)
+
+    async def fake(adapter_path=None, adapter=None):
+        if adapter in ("v002", "v001"):
+            raise RuntimeError("corrupt")
+
+    monkeypatch.setattr(client.app.state.engine, "load", fake)
+    r = client.post("/api/adapters/activate", json={"version": "v002"}, headers=HEADERS)
+    assert r.status_code == 503
+    assert client.get("/api/adapters", headers=HEADERS).json()["active"] == "v000"

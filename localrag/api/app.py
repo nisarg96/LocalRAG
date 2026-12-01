@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from localrag import db
-from localrag.api import routes_chat, routes_feedback, routes_models, routes_pick, routes_sources, routes_train, routes_usage, routes_web
+from localrag.api import routes_agent, routes_chat, routes_feedback, routes_models, routes_pick, routes_sources, routes_train, routes_usage, routes_web
 from localrag.config import ROOT, Settings
 from localrag.errors import install_handlers
 from localrag.ingest.pacing import set_thread_qos
@@ -115,6 +115,7 @@ def create_app(
     app.include_router(routes_pick.router, prefix="/api")
     app.include_router(routes_models.router, prefix="/api")
     app.include_router(routes_web.router, prefix="/api")
+    app.include_router(routes_agent.router, prefix="/api")
 
     # Static UI. Assets under /static; /api is never served here.
     app.mount("/static", _NoCacheStaticFiles(directory=WEB_DIR), name="static")

@@ -28,3 +28,27 @@ def test_index_page_served_without_token(client):
     r = client.get("/")
     assert r.status_code == 200
     assert "LocalRAG" in r.text
+
+
+def test_restrict_data_permissions(tmp_path):
+    import os
+    import stat
+
+    from localrag.__main__ import _restrict_data_permissions
+
+    d = tmp_path / "data"
+    (d / "logs").mkdir(parents=True)
+    (d / "app.db").write_text("x")
+    os.chmod(d / "app.db", 0o644)
+    os.chmod(d / "logs", 0o755)
+    os.chmod(d, 0o755)
+    prev = os.umask(0o022)
+    try:
+        _restrict_data_permissions(d)
+        assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
+        assert stat.S_IMODE(os.stat(d / "logs").st_mode) == 0o700
+        assert stat.S_IMODE(os.stat(d / "app.db").st_mode) == 0o600
+        (d / "new.txt").write_text("y")
+        assert stat.S_IMODE(os.stat(d / "new.txt").st_mode) & 0o077 == 0
+    finally:
+        os.umask(prev)

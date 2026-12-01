@@ -175,6 +175,9 @@ class TrainManager:
                                                f"{held['recall_base']:.2f} -> {held['recall_adapter']:.2f}")
                     elif held.get("signal") == "none":
                         metrics["gate"] = "passed loss and quality checks (no held-out item where base was wrong)"
+                    elif held.get("signal") == "probe_failed":
+                        status = "rejected"
+                        metrics["gate"] = "held-out check could not run (the probe returned no answers; see the server log)"
                 if self._cancel.is_set():  # cancelled during evaluation: the result is not recorded as ready
                     status = "cancelled"
                     return
@@ -186,22 +189,29 @@ class TrainManager:
             log.exception("training %s failed", version)
             status, error = ("cancelled" if self._cancel.is_set() else "failed"), f"{type(exc).__name__}: {exc}"[:500]
         finally:
-            from localrag import usage
+            try:
+                from localrag import usage
 
-            st = self.state
-            usage.record(conn, kind="train", ref=version, model_id=self.settings.model.id, adapter=version,
-                         tokens_in=st.get("trained_tokens") or 0, tokens_out=0,
-                         duration_ms=_elapsed_ms(st.get("started_at")),
-                         gen_tps=st.get("tokens_per_second"), peak_mem_gb=st.get("peak_memory_gb"),
-                         status=status)
-            if status != "ready" and status != "rejected":
-                self._finish_row(conn, version, status, {}, {}, {}, error)
-                conn.execute("UPDATE jobs SET status=?, error=?, finished_at=? WHERE id=?",
-                             ("cancelled" if status == "cancelled" else "failed", error, now_iso(), job_id))
-                self._update_state(state="cancelled" if status == "cancelled" else "failed", error=error)
-            self.heavy.release()
+                st = self.state
+                try:
+                    usage.record(conn, kind="train", ref=version, model_id=self.settings.model.id, adapter=version,
+                                 tokens_in=st.get("trained_tokens") or 0, tokens_out=0,
+                                 duration_ms=_elapsed_ms(st.get("started_at")),
+                                 gen_tps=st.get("tokens_per_second"), peak_mem_gb=st.get("peak_memory_gb"),
+                                 status=status)
+                except Exception:  # noqa: BLE001 - usage is best effort; it must not block the rows or the slot
+                    log.exception("could not record training usage for %s", version)
+                if status != "ready" and status != "rejected":
+                    self._finish_row(conn, version, status, {}, {}, {}, error)
+                    conn.execute("UPDATE jobs SET status=?, error=?, finished_at=? WHERE id=?",
+                                 ("cancelled" if status == "cancelled" else "failed", error, now_iso(), job_id))
+                    self._update_state(state="cancelled" if status == "cancelled" else "failed", error=error)
+            finally:
+                self.heavy.release()
 
     def _run_worker(self, cfg_path: Path, log_path: Path) -> int:
+        if self._cancel.is_set():   # cancelled while the dataset was built: never start the worker
+            return -1
         env = dict(os.environ, PYTHONUNBUFFERED="1")
         with log_path.open("w", encoding="utf-8") as logf:
             self._proc = subprocess.Popen(
@@ -209,6 +219,8 @@ class TrainManager:
                 cwd=str(ROOT), env=env, start_new_session=True,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
             )
+            if self._cancel.is_set():  # cancel() ran between the check above and self._proc being set
+                _kill_group(self._proc, signal.SIGTERM)
             assert self._proc.stdout is not None
             for line in self._proc.stdout:
                 logf.write(line)
@@ -357,12 +369,16 @@ class TrainManager:
         # Only items the base model gets wrong can show an improvement. Items it already answers well
         # (recall >= WEAK_BASE_RECALL) say nothing about the adapter, so they are not scored.
         base_answers, _ = self._generate_for(adir, "holdout_base", [h["prompt"] for h in holdout], None)
+        if len(base_answers) < len(holdout):
+            return {"n": len(holdout), "scored": 0, "signal": "probe_failed"}
         base_scores = [item_recall(a, h["correction"]) for a, h in zip(base_answers, holdout)]
         weak = [h for h, s in zip(holdout, base_scores) if s < WEAK_BASE_RECALL]
         if not weak:
             return {"n": len(holdout), "scored": 0, "signal": "none",
                     "recall_base": round(sum(base_scores) / len(base_scores), 3)}
         adapter_answers, _ = self._generate_for(adir, "holdout_adapter", [h["prompt"] for h in weak], str(adir))
+        if len(adapter_answers) < len(weak):
+            return {"n": len(holdout), "scored": 0, "signal": "probe_failed"}
         adapter_scores = [item_recall(a, h["correction"]) for a, h in zip(adapter_answers, weak)]
         weak_base = [item_recall(a, h["correction"]) for a, h in zip(base_answers, holdout)
                      if item_recall(a, h["correction"]) < WEAK_BASE_RECALL]

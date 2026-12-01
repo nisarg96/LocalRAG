@@ -14,6 +14,7 @@ import hashlib
 import json
 import random
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -77,6 +78,9 @@ def select(conn, settings: Settings, tokenizer=None) -> Plan:
 
     # Held-out corrections are removed from training, and their questions are excluded from thumbs-up too.
     holdout = [r for i, r in enumerate(style) if i % HOLDOUT_EVERY == HOLDOUT_EVERY - 1] if len(style) >= HOLDOUT_EVERY else []
+    holdout_keys = {_question_key(r["prompt"]) for r in holdout}
+    # A training row asking a held-out question would leak its answer into the held-out check: hold it out too.
+    holdout += [r for r in style if r not in holdout and _question_key(r["prompt"]) in holdout_keys]
     holdout_ids = {r["id"] for r in holdout}
     style = [r for r in style if r["id"] not in holdout_ids]
     seen: set[str] = set()
@@ -219,4 +223,7 @@ def _profile(settings: Settings):
 
 def _tokens(tokenizer, example: dict[str, Any]) -> int:
     ids = tokenizer.apply_chat_template(example["messages"], tokenize=True, add_generation_prompt=False)
-    return len(ids["input_ids"]) if isinstance(ids, dict) else len(ids)
+    # transformers 5 returns a BatchEncoding (a UserDict, not a dict); older versions return a list.
+    if isinstance(ids, Mapping):
+        ids = ids["input_ids"]
+    return len(ids)

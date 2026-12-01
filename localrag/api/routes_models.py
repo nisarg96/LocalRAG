@@ -7,6 +7,7 @@ to data/config.local.yaml so it survives restarts.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from typing import Any
 
@@ -34,6 +35,8 @@ def _busy(app) -> str | None:
         return "indexing is running"
     if any(k.startswith("msg:") for k in app.state.cancels):
         return "a reply is being generated"
+    if any(k.startswith("agent:") for k in app.state.cancels):
+        return "an agent run is in progress"
     return None
 
 
@@ -45,7 +48,16 @@ def _save_choice(model_id: str, context_window: int) -> None:
     data["model"]["id"] = model_id
     data["model"]["context_window"] = context_window
     LOCAL_FILE.parent.mkdir(parents=True, exist_ok=True)
-    LOCAL_FILE.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    tmp = LOCAL_FILE.with_name(LOCAL_FILE.name + ".tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            fh.write(yaml.safe_dump(data, sort_keys=False))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, LOCAL_FILE)   # atomic: readers see the old file or the new one, never a partial one
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 @router.get("/models")
@@ -68,13 +80,14 @@ async def select_model(body: SelectIn, request: Request) -> dict[str, Any]:
         raise AppError("JOB_RUNNING", 409, f"cannot switch models: {reason}")
     option = next((m for m in models.options(s.model.id) if m["id"] == body.model_id), None)
     context_window = option["context_window"] if option else s.model.context_window
+    # persist first: if saving fails, nothing has changed yet
+    _save_choice(body.model_id, context_window)
 
     # Adapters trained on another base do not apply: deactivate, then switch.
     conn = db.connect(s.db_path)
     conn.execute("UPDATE adapters SET is_active = 0 WHERE is_active = 1")
     s.model.id = body.model_id
     s.model.context_window = context_window
-    _save_choice(body.model_id, context_window)
     app.state.engine.model_id = body.model_id
     task = asyncio.create_task(_load(app, body.model_id))
     app.state.background.add(task)  # strong ref until done (asyncio holds tasks weakly)

@@ -233,9 +233,13 @@ def _expand_archive(conn, settings: Settings, source_id: int, uri: str, rel: str
                    mtime_ns=mtime_ns, sha=sha, status="skipped", reason=f"archive rejected: {exc.reason}",
                    job_id=job_id, parent_id=parent_id)
         return "skipped"
+    top = parent_id is None
+    # A top-level archive row gets its sha/mtime only after every member is stored: if the job stops part way
+    # (cancel, crash, shutdown), the next run sees a changed file and expands it again instead of "unchanged".
     archive_id = _write_doc(conn, source_id=source_id, uri=uri, rel=rel, ext=ext, loader="archive",
-                            size=size, mtime_ns=mtime_ns, sha=sha, status="indexed",
-                            reason="archive: members indexed separately", job_id=job_id, parent_id=parent_id)
+                            size=size, mtime_ns=None if top else mtime_ns, sha=None if top else sha,
+                            status="indexed", reason="archive: members indexed separately",
+                            job_id=job_id, parent_id=parent_id)
     max_depth = settings.ingest.archives.max_depth
     for name, body in members:
         member_uri, member_rel = f"{uri}!/{name}", f"{rel}!/{name}"
@@ -251,6 +255,8 @@ def _expand_archive(conn, settings: Settings, source_id: int, uri: str, rel: str
         _index_blob(conn, settings, source_id, member_uri, member_rel, member_ext,
                     len(body), mtime_ns, hashlib.sha256(body).hexdigest(), body, job_id, embedder,
                     parent_id=archive_id)
+    if top:
+        conn.execute("UPDATE documents SET sha256 = ?, mtime_ns = ? WHERE id = ?", (sha, mtime_ns, archive_id))
     return "indexed"
 
 
@@ -353,7 +359,7 @@ def index_source(
 
 
 def _scan(settings: Settings, src, root: Path, pacer: Pacer,
-          progress: Callable[[dict[str, Any]], None]) -> list[Path]:
+          progress: Callable[[dict[str, Any]], None], walk_errors: list[str]) -> list[Path]:
     """List the source's files, smallest first. Small files finish fast, so progress moves early, and if the
     job is cancelled or interrupted most files are already indexed; a re-run skips them cheaply."""
     if src["kind"] == "file":
@@ -365,6 +371,7 @@ def _scan(settings: Settings, src, root: Path, pacer: Pacer,
         excludes=json.loads(src["exclude_json"] or "[]"),
         includes=json.loads(src["include_json"] or "[]"),
         skip_roots=[settings.data_dir],
+        errors=walk_errors,
     ):
         found.append(path)
         if len(found) % SCAN_REPORT_EVERY == 0:
@@ -405,7 +412,8 @@ def _index_source(
 
     conn.execute("UPDATE sources SET state='indexing' WHERE id=?", (source_id,))
     progress({"phase": "scanning", "done": 0, "total": 0, "found": 0, "current": root.name})
-    files = _scan(settings, src, root, pacer, progress)
+    walk_errors: list[str] = []
+    files = _scan(settings, src, root, pacer, progress, walk_errors)
     paced = PacedEmbedder(embedder, pacer, getattr(embedder, "batch_size", 8))
 
     stats = Stats()
@@ -422,10 +430,15 @@ def _index_source(
     progress({"phase": "pruning", "done": total, "total": total, "current": "", **_counts(stats)})
     pacer.check()
 
-    stats.pruned = conn.execute(
-        "DELETE FROM documents WHERE source_id = ? AND (last_seen_job IS NULL OR last_seen_job != ?)",
-        (source_id, job_id),
-    ).rowcount
+    if walk_errors:
+        # Pruning needs a complete scan (module docstring); keep documents under folders we could not read.
+        log.warning("source %s: %d folder(s) could not be read; skipping prune", source_id, len(walk_errors))
+        stats.pruned = 0
+    else:
+        stats.pruned = conn.execute(
+            "DELETE FROM documents WHERE source_id = ? AND (last_seen_job IS NULL OR last_seen_job != ?)",
+            (source_id, job_id),
+        ).rowcount
     conn.execute("UPDATE sources SET state='ready', last_indexed_at=? WHERE id=?", (now_iso(), source_id))
     return {"status": "ready", **asdict(stats)}
 

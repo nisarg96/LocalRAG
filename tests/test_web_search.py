@@ -90,3 +90,20 @@ def test_failures_never_raise():
     assert out.status == "error" and "202" in out.error and out.results == []
     out = asyncio.run(web_search.search("q", _client_factory(empty, [])))
     assert out.status == "no_results" and out.results == []
+
+
+def test_search_query_is_not_logged(caplog):
+    import logging
+
+    from localrag.__main__ import _quiet_http_loggers
+
+    prev = {n: logging.getLogger(n).level for n in ("httpx", "httpcore")}
+    try:
+        _quiet_http_loggers()
+        caplog.set_level(logging.INFO)
+        asyncio.run(web_search.search("private salary question",
+                                      _client_factory(lambda req: httpx.Response(200, text="<html></html>"), [])))
+        assert "salary" not in caplog.text
+    finally:
+        for n, level in prev.items():
+            logging.getLogger(n).setLevel(level)

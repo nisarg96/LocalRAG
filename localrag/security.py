@@ -14,6 +14,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 TOKEN_HEADER = b"x-localrag-token"
+CREDENTIAL_DIRS = ("~/.ssh", "~/.gnupg", "~/.aws", "~/Library/Keychains")
 
 
 def new_token() -> str:
@@ -62,4 +63,8 @@ def is_forbidden_source(path: str, data_dir: str, project_root: str) -> str | No
         return "the app data directory cannot be a source"
     if real == os.path.realpath(project_root):
         return "the app project directory cannot be a source"
+    for d in CREDENTIAL_DIRS:
+        cred = os.path.realpath(os.path.expanduser(d))
+        if real == cred or real.startswith(cred + os.sep):
+            return "credential folders (.ssh, .gnupg, .aws, Keychains) cannot be a source"
     return None

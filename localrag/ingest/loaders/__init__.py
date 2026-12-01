@@ -6,6 +6,7 @@ marks the document as an error without failing the job.
 """
 from __future__ import annotations
 
+import codecs
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -98,6 +99,16 @@ def load_segments(name: str, data: bytes, opts: LoadOptions) -> tuple[list[Segme
 
 def decode_text(data: bytes) -> str:
     """UTF-8 first, then charset detection. Binary content is rejected."""
+    for bom, enc in ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"),
+                     (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16")):
+        if data.startswith(bom):          # UTF-32 first: its LE BOM starts with the UTF-16 LE BOM
+            try:
+                text = data.decode(enc)
+            except UnicodeDecodeError:
+                raise LoadSkip("undecodable text")
+            if "\x00" in text[:4096]:
+                raise LoadSkip("binary file")
+            return text
     if b"\x00" in data[:8192]:
         raise LoadSkip("binary file")
     try:

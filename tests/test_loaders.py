@@ -244,3 +244,46 @@ def test_heic_converted_with_sips_and_ocr_ed(tmp_path):
         pytest.skip("sips cannot write HEIC on this system")
     segs, loader = load_segments("card.heic", heic.read_bytes(), OPTS)
     assert loader == "heic" and "gift" in segs[0].text.lower()
+
+
+def test_yaml_alias_bomb_is_skipped_quickly():
+    import time
+
+    lines = ['a0: &a0 ["x"]'] + [f"a{i}: &a{i} [{', '.join([f'*a{i-1}'] * 9)}]" for i in range(1, 7)]
+    data = "\n".join(lines).encode()
+    t = time.monotonic()
+    with pytest.raises(LoadSkip):
+        load_segments("bomb.yaml", data, LoadOptions())
+    assert time.monotonic() - t < 2.0
+
+
+def test_zip_member_with_bad_crc_is_skipped():
+    from localrag.ingest.archives import ArchiveLimits, iter_members
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as z:
+        z.writestr("good.md", "good member text")
+        z.writestr("bad.md", "hello world payload")
+    data = buf.getvalue().replace(b"hello world payload", b"jello world payload")
+    assert [n for n, _ in iter_members("x.zip", data, ArchiveLimits())] == ["good.md"]
+
+
+def test_truncated_tar_is_rejected():
+    from localrag.ingest.archives import ArchiveLimits, ArchiveRejected, iter_members
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        payload = os.urandom(200_000)
+        info = tarfile.TarInfo("big.bin")
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+    raw = buf.getvalue()
+    with pytest.raises(ArchiveRejected):
+        iter_members("x.tar.gz", raw[: len(raw) // 2], ArchiveLimits())
+
+
+def test_utf16_csv_with_bom_is_loaded():
+    segs, _kind = load_segments("t.csv", "name,qty\nA1,10\n".encode("utf-16"), LoadOptions())
+    assert "A1" in "\n".join(s.text for s in segs)
+    segs, _kind = load_segments("t.txt", "hello world".encode("utf-16"), LoadOptions())
+    assert "hello world" in "\n".join(s.text for s in segs)

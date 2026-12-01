@@ -31,6 +31,8 @@ class Piece:
 
 def split_text(text: str, max_tokens: int, overlap_tokens: int) -> list[str]:
     """Split prose into windows of about max_tokens, preferring whitespace breaks."""
+    if overlap_tokens >= max_tokens:
+        raise ValueError(f"overlap_tokens ({overlap_tokens}) must be smaller than chunk_tokens ({max_tokens})")
     text = text.strip()
     if not text:
         return []
@@ -60,6 +62,8 @@ def split_text(text: str, max_tokens: int, overlap_tokens: int) -> list[str]:
 
 def window_lines(lines: list[str], size: int, overlap: int) -> list[Piece]:
     """Line windows for source code. Line numbers are 1-based and inclusive."""
+    if overlap >= size:
+        raise ValueError(f"code_overlap ({overlap}) must be smaller than code_lines ({size})")
     out: list[Piece] = []
     total = len(lines)
     step = max(1, size - overlap)

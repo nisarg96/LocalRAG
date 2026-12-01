@@ -172,8 +172,6 @@ async def start_index_job(app, source_ids: list[int] | None) -> int:
         for sid in source_ids:
             if not conn.execute("SELECT 1 FROM sources WHERE id = ?", (sid,)).fetchone():
                 raise AppError("NOT_FOUND", 404, f"source {sid} not found")
-            if path_is_builtin(conn, sid):
-                raise AppError("VALIDATION", 400, "the built-in corrections source is not indexed from disk")
     # Reserve the heavy-job slot synchronously; released when the index task finishes.
     if not app.state.heavy.acquire(blocking=False):
         raise AppError("JOB_RUNNING", 409, "another heavy job is running")

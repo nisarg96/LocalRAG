@@ -160,11 +160,3 @@ def test_index_with_empty_source_ids_indexes_nothing(client, settings, docs_dir)
         time.sleep(0.05)
     assert job["status"] == "succeeded"
     assert db.connect(settings.db_path).execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 0
-
-
-def test_index_refuses_the_builtin_corrections_source(client, settings):
-    from localrag import corrections
-
-    sid = corrections.ensure_source(db.connect(settings.db_path))
-    r = client.post("/api/index", json={"source_ids": [sid]}, headers=HEADERS)
-    assert r.status_code == 400

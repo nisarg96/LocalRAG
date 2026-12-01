@@ -28,6 +28,9 @@ def docs_dir(tmp_path_factory):
 
 @pytest.fixture()
 def client(settings):
+    from localrag.models_progress import reset_tracker_for_tests
+
+    reset_tracker_for_tests()  # the tracker is process-global; a load left by an earlier test must not leak in
     app = create_app(settings, TOKEN, engine=FakeEngine(), embedder=HashEmbedder(384), load_model=False)
     with TestClient(app, base_url=f"http://127.0.0.1:{settings.server.port}") as c:
         yield c

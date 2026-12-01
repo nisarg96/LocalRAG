@@ -106,7 +106,7 @@ function progressText(p) {
   const state = p.state === "paused" ? "Paused" : p.state === "waiting_for_chat" ? "Waiting for chat" : "Indexing";
   const counts = p.unchanged ? ` (${p.indexed} new or changed, ${p.unchanged} unchanged)` : "";
   const pct = p.total > 0 ? Math.round((100 * p.done) / p.total) : 0;
-  return `${state} ${p.done} of ${p.total} (${pct}%)${counts}: ${p.current}`;
+  return `${state} ${p.done} of ${p.total} (${pct}%)${counts}: ${p.current ?? ""}`;
 }
 
 // Thin bar across the top of the window: it fills as files are done, and sweeps while the total is not known yet.
@@ -167,7 +167,7 @@ async function togglePause() {
 // Poll one job until it finishes. The server has no job list endpoint yet, so track jobs we started.
 export function trackJob(jobId) {
   if (trackedJobId === jobId) return;
-  clearInterval(pollTimer);
+  clearTimeout(pollTimer);
   trackedJobId = jobId;
   els.job.hidden = false;
   els.jobText.textContent = "Starting indexing…";
@@ -176,31 +176,37 @@ export function trackJob(jobId) {
   els.jobCancel.disabled = false;
   els.jobCancel.textContent = "Cancel";
   setTopProgress(null);
-  pollTimer = setInterval(async () => {
+  // One poll at a time: the next tick is scheduled only after this one finishes, and a tick for a job that is no longer tracked does nothing.
+  const tick = async () => {
+    let job;
     try {
-      const job = await api(`/jobs/${jobId}`);
-      if (job.status === "queued" || job.status === "running") {
-        showJob(job);
-        await refreshSources();
-        return;
-      }
-      clearInterval(pollTimer);
-      trackedJobId = null;
-      els.job.hidden = true;
-      clearTopProgress();
-      await refreshSources();
-      onChanged();
-      if (job.status === "succeeded") toast("Indexing finished");
-      else if (job.status === "failed") toast(`Indexing failed: ${job.error || "unknown error"}`, { ms: 6000 });
-      else toast(`Indexing ${job.status}`);
+      job = await api(`/jobs/${jobId}`);
     } catch (err) {
-      clearInterval(pollTimer);
+      if (trackedJobId !== jobId) return;
       trackedJobId = null;
       els.job.hidden = true;
       clearTopProgress();
+      onChanged();
       toast(errorMessage(err));
+      return;
     }
-  }, 800);
+    if (trackedJobId !== jobId) return;
+    if (job.status === "queued" || job.status === "running") {
+      showJob(job);
+      await refreshSources().catch(() => {});
+      if (trackedJobId === jobId) pollTimer = setTimeout(tick, 800);
+      return;
+    }
+    trackedJobId = null;
+    els.job.hidden = true;
+    clearTopProgress();
+    await refreshSources().catch(() => {});
+    onChanged();
+    if (job.status === "succeeded") toast("Indexing finished");
+    else if (job.status === "failed") toast(`Indexing failed: ${job.error || "unknown error"}`, { ms: 6000 });
+    else toast(`Indexing ${job.status}`);
+  };
+  pollTimer = setTimeout(tick, 800);
 }
 
 // Ask the server to open the native folder or file chooser; the path comes back as a real absolute path.

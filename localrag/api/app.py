@@ -78,7 +78,7 @@ def create_app(
     # QoS never leaks into the default executor that chat retrieval uses.
     app.state.index_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="localrag-index",
                                                   initializer=set_thread_qos, initargs=(settings.ingest.index_qos,))
-    app.state.background: set[asyncio.Task] = set()  # strong refs to fire-and-forget tasks (asyncio holds them weakly)
+    app.state.background = set()  # set[asyncio.Task]: strong refs to fire-and-forget tasks (asyncio holds them weakly)
     app.state.train = TrainManager(settings, app.state.heavy)
     app.state.web_session_granted = False  # web permission "session": in memory, ends when the server stops
     app.state.web_client_factory = None    # tests inject an httpx client factory; None uses the real client

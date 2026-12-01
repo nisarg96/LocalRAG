@@ -40,16 +40,6 @@ def job_id(settings):
     return cur.lastrowid
 
 
-def wait_until(predicate, timeout: float = 5.0, interval: float = 0.01):
-    import time
-
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        if time.monotonic() > deadline:
-            raise AssertionError(f"condition not met within {timeout}s")
-        time.sleep(interval)
-
-
 def pytest_pyfunc_call(pyfuncitem):
     """Run `async def` tests on a fresh event loop (the project has no async pytest plugin)."""
     import asyncio

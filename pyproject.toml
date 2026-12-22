@@ -1,6 +1,6 @@
 [project]
 name = "localrag"
-version = "0.1.0"
+version = "0.2.0"
 description = "Private, offline document chat (local RAG) for Apple Silicon Macs, powered by MLX"
 readme = "README.md"
 license = "MIT"

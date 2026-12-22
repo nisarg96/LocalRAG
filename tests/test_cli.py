@@ -14,9 +14,9 @@ REPO = Path(__file__).resolve().parents[1]
 
 def test_version_flag(capsys):
     assert cli.main(["--version"]) == 0
-    assert capsys.readouterr().out == "localrag 0.1.0\n"
+    assert capsys.readouterr().out == "localrag 0.2.0\n"
     assert cli.main(["-V"]) == 0
-    assert capsys.readouterr().out == "localrag 0.1.0\n"
+    assert capsys.readouterr().out == "localrag 0.2.0\n"
 
 
 def test_version_matches_pyproject():
@@ -40,7 +40,7 @@ def test_version_is_light_and_writes_nothing(tmp_path):
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, env=env, cwd=REPO, timeout=60
     )
     lines = out.stdout.strip().splitlines()
-    assert lines[0] == "localrag 0.1.0"
+    assert lines[0] == "localrag 0.2.0"
     assert lines[-1] == "[]"
     assert not never.exists()
 
@@ -55,7 +55,7 @@ def test_python_m_version():
         timeout=120,
     )
     assert out.returncode == 0
-    assert out.stdout.strip() == "localrag 0.1.0"
+    assert out.stdout.strip() == "localrag 0.2.0"
 
 
 def test_start_flags_parse():
